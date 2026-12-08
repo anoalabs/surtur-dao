@@ -1,9 +1,12 @@
 import {
   isNonCirculatingAddress,
   nonCirculatingRequests,
+  powerOf,
+  splitPower,
   subtractNonCirculating,
   vaultUnclaimed,
   type EspoBatch,
+  type SplitPower,
   type VaultUnclaimed,
 } from '@surtur/shared';
 /**
@@ -117,8 +120,28 @@ async function withVaultPower(
   holders: TokenHolder[],
 ): Promise<{ supply: bigint; holders: TokenHolder[] }> {
   if (!dao.vaultPositions) return { supply, holders };
+  // THE 50 / 50 RULE (from its fork height): a holder is anyone with power — SLICE or vault weight —
+  // its amount the power, the supply the snapshot's total
+  const split = await splitPower(dao, espoFor(dao.espoNetwork), atHeight);
+  if (split) return { supply: split.total, holders: holdersOfSplit(split) };
   const unclaimed = await vaultUnclaimed(dao, espoFor(dao.espoNetwork), atHeight);
   return { supply: supply + unclaimed.total, holders: holdersWithUnclaimed(holders, unclaimed) };
+}
+
+function holdersOfSplit(split: SplitPower): TokenHolder[] {
+  return [...split.byAddress]
+    .filter(([, e]) => e.power > 0n)
+    .map(([address, e]) => ({ address, amount: e.power }))
+    .sort((a, b) => (a.amount === b.amount ? 0 : a.amount > b.amount ? -1 : 1));
+}
+
+/**
+ * The 50 / 50 snapshot of a DAO at `atHeight` (the tip when omitted): every address's SLICE,
+ * weight and power, and the totals — what an address's page shows. Null for a DAO without the rule.
+ */
+export async function fetchSplitPower(dao: DaoDefinition, atHeight?: number): Promise<SplitPower | null> {
+  // a preview: the page shows the split before the fork too, and says from which block it counts
+  return splitPower(dao, espoFor(dao.espoNetwork), atHeight, true);
 }
 
 function holdersWithUnclaimed(holders: TokenHolder[], unclaimed: VaultUnclaimed): TokenHolder[] {
@@ -352,6 +375,10 @@ export async function fetchProposerShare(
       params: { address: member },
     })),
   ]);
+  const split = await splitPower(dao, espoFor(dao.espoNetwork));
+  if (split) {
+    return { supply: split.total, held: [address, ...memberAddresses].reduce((sum, a) => sum + powerOf(split, a), 0n) };
+  }
   // the unclaimed SLICE of the proposer's and the members' vault positions counts as held
   const unclaimed = dao.vaultPositions ? await vaultUnclaimed(dao, espoFor(dao.espoNetwork)) : null;
   const unclaimedOf = (a: string) => unclaimed?.byAddress.get(a) ?? 0n;

@@ -26,8 +26,7 @@ import { useEspoHeight } from '@/hooks/useEspoHeight';
 import { useVendorWallet } from '@/context/VendorWalletContext';
 import { useI18n } from '@/hooks/useI18n';
 import { formatTokenCompact, shortAddress, stripLeadingEmptyBlocks } from '@/lib/dao/format';
-import { explorerAddressUrl } from '@/lib/config';
-import { PhArrowUpRight } from '@/components/PhosphorIcons';
+import { PhArrowRight } from '@/components/PhosphorIcons';
 import MarkdownEditor from '@/components/MarkdownEditor';
 import Skeleton from '@/components/Skeleton';
 import TokenIcon from '@/components/TokenIcon';
@@ -248,14 +247,12 @@ export default function DelegationDetailPage() {
           <div className="mt-3 flex flex-col gap-1.5 text-sm text-[color:var(--oa-ink-secondary)]">
             <span>
               {t('dlg.signer')}{' '}
-              <a
-                href={explorerAddressUrl(bundle.delegator.delegator)}
-                target="_blank"
-                rel="noopener noreferrer"
+              <Link
+                href={p(`/proposals/${dao.id}/address/${bundle.delegator.delegator}`)}
                 className="oa-hoverable text-[color:var(--oa-ink)] hover:underline"
               >
                 {shortAddress(bundle.delegator.delegator)}
-              </a>
+              </Link>
             </span>
             <span className="tabular-nums">
               {t('dlg.createdAtBlock')} {bundle.delegator.createdAtBlock.toLocaleString()}
@@ -319,11 +316,9 @@ export default function DelegationDetailPage() {
             ))}
           {actions !== null &&
             memberRows.map((row, index) => (
-              <a
+              <Link
                 key={row.address}
-                href={explorerAddressUrl(row.address)}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={p(`/proposals/${dao.id}/address/${row.address}`)}
                 className="oa-row group px-5 py-3.5 flex items-center justify-between gap-3"
               >
                 <span className="min-w-0 text-sm font-medium truncate flex items-center gap-2">
@@ -341,7 +336,7 @@ export default function DelegationDetailPage() {
                       {t('votes.you')}
                     </span>
                   )}
-                  <PhArrowUpRight
+                  <PhArrowRight
                     size={13}
                     className="shrink-0 text-[color:var(--oa-ink-tertiary)] opacity-0 group-hover:opacity-100"
                   />
@@ -354,7 +349,7 @@ export default function DelegationDetailPage() {
                     size="xs"
                   />
                 </span>
-              </a>
+              </Link>
             ))}
         </div>
       </section>

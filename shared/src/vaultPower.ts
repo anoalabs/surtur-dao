@@ -40,6 +40,18 @@ export interface VaultPositions {
    * same reason the thresholds are fork-height schedules. A live read is always past it.
    */
   fromHeight?: number;
+  /**
+   * THE 50 / 50 RULE (see `splitPower` below): from `weight.fromHeight` a DAO's voting power is half
+   * the SLICE people hold and half the LIVE WEIGHT of the positions in `weight.vaults`.
+   */
+  weight?: VotingWeightRule;
+}
+
+/** The vaults whose positions' weight votes, and the fork height the rule applies from. */
+export interface VotingWeightRule {
+  /** A subset of `vaults`. Weights of different vaults are summed as they are: name ONE vault unless they share a unit. */
+  vaults: string[];
+  fromHeight: number;
 }
 
 export interface VaultDao {
@@ -68,13 +80,41 @@ const HOLDERS_LIMIT = 100_000;
 const ACC_SCALE = 1_000_000_000_000_000_000n;
 
 /** SchemaPosition (borsh): tier u8, lp / base_weight / fire_paid u128, member (u32 + u64), eff_weight, reward_debt, banked_slice, claimed_slice u128 */
+const POS_BASE_WEIGHT = 1 + 16;
+const POS_FIRE_PAID = POS_BASE_WEIGHT + 16;
 const POS_EFF_WEIGHT = 1 + 16 + 16 + 16 + 12;
 const POS_REWARD_DEBT = POS_EFF_WEIGHT + 16;
 const POS_BANKED = POS_REWARD_DEBT + 16;
 const POS_CLAIMED = POS_BANKED + 16;
 const POS_LEN = POS_CLAIMED + 16;
 
-const GLOBAL_KEYS = ['/consts', '/acc_slice', '/last_accrual', '/total_weight', '/farm_start', '/migrated'];
+const GLOBAL_KEYS = [
+  '/consts',
+  '/acc_slice',
+  '/last_accrual',
+  '/total_weight',
+  '/farm_start',
+  '/migrated',
+  // the live weight's (hodl.rs): the emergency exit, the HODL rules' activation, the Burn2Compound pool
+  '/exited',
+  '/hodl/activation',
+  '/hodl/auto/index',
+  '/hodl/auto/weight',
+];
+
+/** SchemaHodl (borsh), `/hodl/pos/<id>`: hodl_start u64, burned_weight / burned_slice u128, last_claim u64, auto u8, auto_w0 / auto_g0 u128 (then auto_s0, absent from the first layout) */
+const HODL_START = 0;
+const HODL_BURNED_WEIGHT = 8;
+const HODL_AUTO = 8 + 16 + 16 + 8;
+const HODL_AUTO_W0 = HODL_AUTO + 1;
+const HODL_AUTO_G0 = HODL_AUTO_W0 + 16;
+const HODL_LEN = HODL_AUTO_G0 + 16;
+/** SchemaPositionMigration (borsh), `/pm/pos/<id>`: state u8 (2 = migrated), order u64, six u128, boost_bps u128 */
+const PM_BOOST_BPS = 1 + 8 + 6 * 16;
+const PM_MIGRATED = 2;
+const AUTO_INDEX_ONE = 1_000_000_000_000_000_000n;
+/** cheese-common SCALE: the FIRE price and the boost multiplier are per 1e8 */
+const FIRE_SCALE = 100_000_000n;
 
 const hexBytes = (hex: string): Uint8Array => {
   const clean = hex.startsWith('0x') ? hex.slice(2) : hex;
@@ -90,16 +130,19 @@ const leAt = (b: Uint8Array, offset: number, len: number): bigint => {
 /** a whole little-endian value, whatever its width (espo gives u64s and u128s as hex) */
 const leAll = (hex: string | undefined): bigint => (hex ? leAt(hexBytes(hex), 0, hexBytes(hex).length) : 0n);
 
-/** The vault's storage key of a position: "/pos/" + borsh(AlkaneId { block: u32, tx: u64 }), as hex. */
-export const positionKeyHex = (id: string): string => {
+/** A per-position storage key of the vault: `prefix` + borsh(AlkaneId { block: u32, tx: u64 }), as hex. */
+const recordKeyHex = (prefix: string, id: string): string => {
   const [block, tx] = id.split(':');
-  const bytes = new Uint8Array(5 + 12);
-  bytes.set([0x2f, 0x70, 0x6f, 0x73, 0x2f], 0); // "/pos/"
+  const bytes = new Uint8Array(prefix.length + 12);
+  for (let i = 0; i < prefix.length; i++) bytes[i] = prefix.charCodeAt(i);
   const view = new DataView(bytes.buffer);
-  view.setUint32(5, Number(block), true);
-  view.setBigUint64(9, BigInt(tx), true);
+  view.setUint32(prefix.length, Number(block), true);
+  view.setBigUint64(prefix.length + 4, BigInt(tx), true);
   return '0x' + Array.from(bytes, (x) => x.toString(16).padStart(2, '0')).join('');
 };
+
+/** The vault's storage key of a position: "/pos/" + borsh(AlkaneId { block: u32, tx: u64 }), as hex. */
+export const positionKeyHex = (id: string): string => recordKeyHex('/pos/', id);
 
 export interface VaultGlobals {
   acc: bigint;
@@ -109,10 +152,19 @@ export interface VaultGlobals {
   farmBlocks: bigint;
   slicePot: bigint;
   migrated: boolean;
+  /** the emergency exit ran: weights are frozen as stored */
+  exited: boolean;
+  /** FIRE base units per 1e8 of weight for the full 1.5x boost */
+  firePriceP: bigint;
+  /** the block InitHodl ran at (0 = the HODL rules are off) */
+  hodlActivation: bigint;
+  /** the Burn2Compound pool: its index (1e18 = 1) and its weight */
+  autoIndex: bigint;
+  autoWeight: bigint;
 }
 
 /** SchemaVaultInit as Initialize stored it: data id, stake_token_key, stake_is_lp, in_program, boost, fire_price_p, tiers, vault_name, slice_pot, farm_blocks … */
-function parseConsts(hex: string): { slicePot: bigint; farmBlocks: bigint } {
+function parseConsts(hex: string): { slicePot: bigint; farmBlocks: bigint; firePriceP: bigint } {
   const b = hexBytes(hex);
   let at = 12; // the pizza-data id
   const str = () => {
@@ -121,14 +173,15 @@ function parseConsts(hex: string): { slicePot: bigint; farmBlocks: bigint } {
   };
   str(); // stake_token_key
   at += 3; // stake_is_lp, in_program, boost
-  at += 16; // fire_price_p
+  const firePriceP = leAt(b, at, 16);
+  at += 16;
   const tiers = Number(leAt(b, at, 4));
   at += 4 + tiers * (16 + 8 + 1);
   str(); // vault_name
   const slicePot = leAt(b, at, 16);
   at += 16;
   const farmBlocks = leAt(b, at, 8);
-  return { slicePot, farmBlocks };
+  return { slicePot, farmBlocks, firePriceP };
 }
 
 export function parseVaultGlobals(items: Record<string, { key_str?: string; key_hex?: string; value_hex?: string }>): VaultGlobals | null {
@@ -138,7 +191,8 @@ export function parseVaultGlobals(items: Record<string, { key_str?: string; key_
   }
   const consts = byKey.get('/consts');
   if (!consts) return null;
-  const { slicePot, farmBlocks } = parseConsts(consts);
+  const { slicePot, farmBlocks, firePriceP } = parseConsts(consts);
+  const autoIndex = leAll(byKey.get('/hodl/auto/index'));
   return {
     acc: leAll(byKey.get('/acc_slice')),
     lastAccrual: leAll(byKey.get('/last_accrual')),
@@ -147,6 +201,11 @@ export function parseVaultGlobals(items: Record<string, { key_str?: string; key_
     farmBlocks,
     slicePot,
     migrated: leAll(byKey.get('/migrated')) === 1n,
+    exited: leAll(byKey.get('/exited')) === 1n,
+    firePriceP,
+    hodlActivation: leAll(byKey.get('/hodl/activation')),
+    autoIndex: autoIndex === 0n ? AUTO_INDEX_ONE : autoIndex,
+    autoWeight: leAll(byKey.get('/hodl/auto/weight')),
   };
 }
 
@@ -182,6 +241,66 @@ export function claimableOf(recordHex: string, acc: bigint): bigint | null {
   return vested > claimed ? vested - claimed : 0n;
 }
 
+/**
+ * A position's LIVE WEIGHT at `height`: what cheese-vault would store if the position were touched
+ * in that block (hodl.rs `core_weight` / `full_weight`, storage.rs `effective_weight`), whoever
+ * touched it last and whenever:
+ *
+ *   launch = base × (1 + FIRE paid ÷ the full bill × 0.5) × (1 + the provider migration's boost)
+ *   core   = launch + burned_weight (+ what the Burn2Compound pool converted for a member:
+ *            its share of the pool, `auto_w0 × index ÷ auto_g0`, less the weight it entered with)
+ *   weight = core × (10,000 + blocks since the position's HODL start) ÷ 10,000
+ *
+ * The vault applies the multiplier only at a touch, and the pool carries none (the operator, 2026 12
+ * 07: "most people haven't touched their position, yet their weight should still apply") — so this is
+ * AHEAD of the vault's stored `eff_weight` until vault v8 accrues it on chain; THE READER CHANGES
+ * WITH v8 (docs/vault-v8-continuous-hodl.md: the weight's storage moves under `/v8/`). With the rules
+ * off, or the weights frozen (the TGE, the emergency exit), the stored weight is the weight. The
+ * pool's SLICE not yet converted is not counted: its weight needs the oracle's price.
+ */
+export function liveWeightOf(
+  g: VaultGlobals,
+  height: number,
+  posHex: string,
+  hodlHex?: string,
+  pmHex?: string,
+): { weight: bigint; stored: bigint; auto: boolean; hodlBps: bigint } | null {
+  const pos = hexBytes(posHex);
+  if (pos.length < POS_LEN) return null;
+  const hodl = hodlHex ? hexBytes(hodlHex) : null;
+  const rec = hodl && hodl.length >= HODL_LEN ? hodl : null;
+  const auto = rec !== null && rec[HODL_AUTO] === 1;
+  const w0 = rec ? leAt(rec, HODL_AUTO_W0, 16) : 0n;
+  const g0 = rec ? leAt(rec, HODL_AUTO_G0, 16) : 0n;
+  // a pool member's weight right now (`auto_member_weight`), its own stored weight being 0 meanwhile
+  let mine = auto && g0 > 0n ? (w0 * g.autoIndex) / g0 : 0n;
+  if (mine > g.autoWeight) mine = g.autoWeight;
+  const stored = auto ? mine : leAt(pos, POS_EFF_WEIGHT, 16);
+  if (g.hodlActivation === 0n || g.migrated || g.exited) return { weight: stored, stored, auto, hodlBps: 10_000n };
+
+  const base = leAt(pos, POS_BASE_WEIGHT, 16);
+  const fire = leAt(pos, POS_FIRE_PAID, 16);
+  let launch = base;
+  if (fire > 0n && g.firePriceP > 0n) {
+    const fullCost = (base * g.firePriceP) / FIRE_SCALE;
+    if (fullCost > 0n) {
+      const paid = fire < fullCost ? fire : fullCost;
+      launch = (base * (FIRE_SCALE + (paid * (FIRE_SCALE / 2n)) / fullCost)) / FIRE_SCALE;
+    }
+  }
+  const pm = pmHex ? hexBytes(pmHex) : null;
+  if (pm && pm.length >= PM_BOOST_BPS + 16 && pm[0] === PM_MIGRATED) {
+    launch = (launch * (10_000n + leAt(pm, PM_BOOST_BPS, 16))) / 10_000n;
+  }
+  const burned = rec ? leAt(rec, HODL_BURNED_WEIGHT, 16) : 0n;
+  const core = launch + burned + (auto && mine > w0 ? mine - w0 : 0n);
+  const recStart = rec ? leAt(rec, HODL_START, 8) : 0n;
+  const start = recStart === 0n ? g.hodlActivation : recStart;
+  const h = BigInt(height);
+  const hodlBps = 10_000n + (h > start ? h - start : 0n);
+  return { weight: (core * hodlBps) / 10_000n, stored, auto, hodlBps };
+}
+
 const withHeight = (params: Record<string, unknown>, height?: number) =>
   height === undefined ? params : { ...params, height };
 
@@ -192,16 +311,37 @@ const req = (id: string, method: string, params: Record<string, unknown>): EspoB
   params,
 });
 
-/**
- * Every position's unclaimed SLICE, by holder and in all, as of `atHeight` (the tip when omitted).
- * A DAO without `vaultPositions` answers zero everywhere.
- */
-export async function vaultUnclaimed(dao: VaultDao, espo: EspoBatch, atHeight?: number): Promise<VaultUnclaimed> {
-  const vp = dao.vaultPositions;
-  if (!vp || vp.vaults.length === 0) return { ...NONE, byAddress: new Map(), height: atHeight ?? 0 };
-  // before the fork the rule did not exist: history keeps its verdicts
-  if (atHeight !== undefined && vp.fromHeight !== undefined && atHeight < vp.fromHeight) return { ...NONE, byAddress: new Map(), height: atHeight };
+/** One position as the vaults' records give it at a height. */
+export interface VaultPosition {
+  /** the position token, "block:tx" */
+  id: string;
+  vault: string;
+  /** the address holding the token */
+  holder: string;
+  /** SLICE it can still claim (base units) */
+  claimable: bigint;
+  /** its live weight (`liveWeightOf`); 0 when the read did not ask for weights */
+  weight: bigint;
+  /** the weight the vault has stored for it (its share of the pool for a Burn2Compound member) */
+  storedWeight: bigint;
+  /** in Burn2Compound */
+  auto: boolean;
+  /** the HODL multiplier inside `weight` (10,000 = 1x) */
+  hodlBps: bigint;
+}
 
+/**
+ * Every position of the DAO's vaults at `atHeight` (the tip when omitted), with its holder. With
+ * `weightVaults`, the positions of those vaults carry their live weight (two more records each).
+ * Positions of an address the DAO keeps out of circulation are left out: they count for nothing.
+ */
+async function readVaultPositions(
+  dao: VaultDao,
+  vp: VaultPositions,
+  espo: EspoBatch,
+  atHeight: number | undefined,
+  weightVaults: string[],
+): Promise<{ height: number; positions: VaultPosition[] }> {
   // 1) the tip (when live), every vault's accrual globals, the first page of holders
   const first = await espo([
     req('height', 'get_espo_height', {}),
@@ -237,12 +377,19 @@ export async function vaultUnclaimed(dao: VaultDao, espo: EspoBatch, atHeight?: 
   const holderOf = new Map<string, string>();
   for (const h of holders) for (const id of h.alkanes) holderOf.set(id, h.address);
 
-  const recordsByVault: Map<string, string>[] = vp.vaults.map(() => new Map());
-  type Chunk = { v: number; keys: string[]; page: number };
+  const PREFIXES = ['/pos/', '/hodl/pos/', '/pm/pos/'] as const;
+  // records[vault][prefix]: key hex -> value hex
+  const records: Map<string, string>[][] = vp.vaults.map(() => PREFIXES.map(() => new Map()));
+  type Chunk = { v: number; k: number; keys: string[]; page: number };
   let pending: Chunk[] = [];
-  vp.vaults.forEach((_, v) => {
+  vp.vaults.forEach((vault, v) => {
     if (!accs[v]) return; // a vault espo knows nothing of (not initialized at this height)
-    for (let i = 0; i < candidates.length; i += KEY_CHUNK) pending.push({ v, keys: candidates.slice(i, i + KEY_CHUNK).map(positionKeyHex), page: 1 });
+    const kinds = weightVaults.includes(vault) ? [0, 1, 2] : [0];
+    for (const k of kinds) {
+      for (let i = 0; i < candidates.length; i += KEY_CHUNK) {
+        pending.push({ v, k, keys: candidates.slice(i, i + KEY_CHUNK).map((id) => recordKeyHex(PREFIXES[k], id)), page: 1 });
+      }
+    }
   });
   while (pending.length > 0) {
     const batch = pending;
@@ -254,29 +401,60 @@ export async function vaultUnclaimed(dao: VaultDao, espo: EspoBatch, atHeight?: 
       const result = results.get(`pos-${i}`);
       if (!result?.ok) throw new Error(`espo get_keys: ${result?.error ?? 'no result'}`);
       for (const item of Object.values(result.items ?? {}) as { key_hex?: string; value_hex?: string }[]) {
-        if (item.key_hex && item.value_hex && item.value_hex !== '0x') recordsByVault[c.v].set(item.key_hex.toLowerCase(), item.value_hex);
+        if (item.key_hex && item.value_hex && item.value_hex !== '0x') records[c.v][c.k].set(item.key_hex.toLowerCase(), item.value_hex);
       }
       if (result.has_more) pending.push({ ...c, page: c.page + 1 });
       else if (result.total !== undefined && c.page * KEY_CHUNK < result.total) throw new Error(`espo get_keys: ${result.total} keys, ${c.page * KEY_CHUNK} read`);
     });
   }
 
-  // 3) each position's claimable SLICE, added to its holder
+  // 3) each position's claimable SLICE and weight, under its holder
+  const positions: VaultPosition[] = [];
+  for (const id of candidates) {
+    const holder = holderOf.get(id);
+    if (!holder || dao.nonCirculating?.addresses.includes(holder)) continue;
+    for (let v = 0; v < vp.vaults.length; v++) {
+      const record = records[v][0].get(recordKeyHex('/pos/', id));
+      const acc = accs[v];
+      const g = globals[v];
+      if (!record || acc === null || !g) continue;
+      const claimable = claimableOf(record, acc);
+      if (claimable === null) continue;
+      const weighed = weightVaults.includes(vp.vaults[v])
+        ? liveWeightOf(g, height, record, records[v][1].get(recordKeyHex('/hodl/pos/', id)), records[v][2].get(recordKeyHex('/pm/pos/', id)))
+        : null;
+      positions.push({
+        id,
+        vault: vp.vaults[v],
+        holder,
+        claimable,
+        weight: weighed?.weight ?? 0n,
+        storedWeight: weighed?.stored ?? 0n,
+        auto: weighed?.auto ?? false,
+        hodlBps: weighed?.hodlBps ?? 10_000n,
+      });
+    }
+  }
+  return { height, positions };
+}
+
+/**
+ * Every position's unclaimed SLICE, by holder and in all, as of `atHeight` (the tip when omitted).
+ * A DAO without `vaultPositions` answers zero everywhere.
+ */
+export async function vaultUnclaimed(dao: VaultDao, espo: EspoBatch, atHeight?: number): Promise<VaultUnclaimed> {
+  const vp = dao.vaultPositions;
+  if (!vp || vp.vaults.length === 0) return { ...NONE, byAddress: new Map(), height: atHeight ?? 0 };
+  // before the fork the rule did not exist: history keeps its verdicts
+  if (atHeight !== undefined && vp.fromHeight !== undefined && atHeight < vp.fromHeight) return { ...NONE, byAddress: new Map(), height: atHeight };
+
+  const { height, positions } = await readVaultPositions(dao, vp, espo, atHeight, []);
   const byAddress = new Map<string, bigint>();
   let total = 0n;
-  for (const id of candidates) {
-    const key = positionKeyHex(id);
-    for (let v = 0; v < vp.vaults.length; v++) {
-      const record = recordsByVault[v].get(key);
-      const acc = accs[v];
-      if (!record || acc === null) continue;
-      const claimable = claimableOf(record, acc);
-      if (claimable === null || claimable === 0n) continue;
-      const holder = holderOf.get(id);
-      if (!holder || dao.nonCirculating?.addresses.includes(holder)) continue;
-      byAddress.set(holder, (byAddress.get(holder) ?? 0n) + claimable);
-      total += claimable;
-    }
+  for (const p of positions) {
+    if (p.claimable === 0n) continue;
+    byAddress.set(p.holder, (byAddress.get(p.holder) ?? 0n) + p.claimable);
+    total += p.claimable;
   }
   return { total, byAddress, height };
 }
@@ -286,4 +464,136 @@ export function addUnclaimed(balances: Map<string, bigint>, unclaimed: VaultUncl
   const out = new Map(balances);
   for (const [address, amount] of unclaimed.byAddress) out.set(address, (out.get(address) ?? 0n) + amount);
   return out;
+}
+
+/* ── THE 50 / 50 RULE ────────────────────────────────────────────────────────────────────────── */
+
+/**
+ * VOTING POWER IS HALF SLICE, HALF VAULT WEIGHT (the operator, 2026 12 07: "the majority of our
+ * community members have burn2compound enabled, and therefore have a lot of weight … but no slice
+ * because they are burning it … all slice emitted that is currently held by people (not burned)
+ * counts as 50% of all available voting weight, while position weight accounts for the other 50%").
+ *
+ *   S        = the SLICE people hold: every ADDRESS's balance (a contract's is nobody's — the pools,
+ *              the burn contract, the vaults) plus every position's unclaimed SLICE, less the
+ *              addresses the DAO keeps out of circulation
+ *   W        = the live weight of every position held by an address (`liveWeightOf`)
+ *   power(a) = SLICE(a) + weight(a) × S ÷ W        — in SLICE units, so the tally is one bigint
+ *   total    = 2 × S                               — what every threshold is a percentage of
+ *
+ * so the SLICE side is exactly half of the total and the weight side the other half (S alone while
+ * no position has weight). Read at a pinned height like everything else; `null` when the DAO has no
+ * such rule or the height is before its fork — the caller then judges as before.
+ */
+export interface SplitDao extends VaultDao {
+  votingToken: { alkaneId: string };
+}
+
+export interface PositionPower {
+  id: string;
+  vault: string;
+  /** live weight, and the weight the vault has stored */
+  weight: bigint;
+  storedWeight: bigint;
+  auto: boolean;
+  hodlBps: bigint;
+  /** the SLICE it can still claim (part of its holder's SLICE side) */
+  unclaimed: bigint;
+}
+
+export interface AddressPower {
+  /** SLICE in the wallet, and unclaimed in its positions (base units) */
+  wallet: bigint;
+  unclaimed: bigint;
+  /** the live weight of its positions (the vault's weight units) */
+  weight: bigint;
+  /** that weight as voting power (SLICE units): weight × S ÷ W */
+  weightPower: bigint;
+  /** wallet + unclaimed + weightPower */
+  power: bigint;
+  positions: PositionPower[];
+}
+
+export interface SplitPower {
+  height: number;
+  /** S: the SLICE people hold (base units) */
+  slice: bigint;
+  /** W: the live weight of every position (weight units) */
+  weight: bigint;
+  /** the base of every threshold: 2 × S (S while W is 0) */
+  total: bigint;
+  byAddress: Map<string, AddressPower>;
+}
+
+/** Whether the 50 / 50 rule judges a read at `height`. */
+export function splitRuleAt(dao: VaultDao, height: number): boolean {
+  const rule = dao.vaultPositions?.weight;
+  return Boolean(rule && rule.vaults.length > 0 && height >= rule.fromHeight);
+}
+
+const TOKEN_HOLDERS_LIMIT = 1_000_000;
+
+/**
+ * `preview` answers the snapshot whatever the fork height — for DISPLAY before the rule applies
+ * (an address's page); a judgement never passes it.
+ */
+export async function splitPower(dao: SplitDao, espo: EspoBatch, atHeight?: number, preview = false): Promise<SplitPower | null> {
+  const vp = dao.vaultPositions;
+  const rule = vp?.weight;
+  if (!vp || !rule || rule.vaults.length === 0) return null;
+  if (!preview && atHeight !== undefined && atHeight < rule.fromHeight) return null;
+  if (!preview && atHeight === undefined) {
+    // a live read before the fork is judged as before, and costs one height read to find out
+    const tip = Number((await espo([req('height', 'get_espo_height', {})])).get('height')?.height);
+    if (!Number.isInteger(tip) || tip <= 0) throw new Error('splitPower: no height');
+    if (tip < rule.fromHeight) return null;
+  }
+
+  const [{ height, positions }, tokenHolders] = await Promise.all([
+    readVaultPositions(dao, vp, espo, atHeight, rule.vaults),
+    espo([req('holders', 'essentials.get_holders', withHeight({ alkane: dao.votingToken.alkaneId, page: 1, limit: TOKEN_HOLDERS_LIMIT }, atHeight))]),
+  ]);
+  const held = tokenHolders.get('holders');
+  if (!held?.ok) throw new Error(`espo get_holders: ${held?.error ?? 'no result'}`);
+  if (held.has_more) throw new Error('espo get_holders: more holders than one page');
+
+  const byAddress = new Map<string, AddressPower>();
+  const entry = (address: string): AddressPower => {
+    let e = byAddress.get(address);
+    if (!e) {
+      e = { wallet: 0n, unclaimed: 0n, weight: 0n, weightPower: 0n, power: 0n, positions: [] };
+      byAddress.set(address, e);
+    }
+    return e;
+  };
+  let slice = 0n;
+  let weight = 0n;
+  for (const item of held.items ?? []) {
+    if (item?.type !== 'address' || typeof item.address !== 'string') continue;
+    if (dao.nonCirculating?.addresses.includes(item.address)) continue;
+    const amount = BigInt(String(item.amount ?? 0));
+    if (amount === 0n) continue;
+    entry(item.address).wallet += amount;
+    slice += amount;
+  }
+  for (const p of positions) {
+    if (p.claimable === 0n && p.weight === 0n) continue;
+    const e = entry(p.holder);
+    e.unclaimed += p.claimable;
+    e.weight += p.weight;
+    e.positions.push({ id: p.id, vault: p.vault, weight: p.weight, storedWeight: p.storedWeight, auto: p.auto, hodlBps: p.hodlBps, unclaimed: p.claimable });
+    slice += p.claimable;
+    weight += p.weight;
+  }
+  for (const e of byAddress.values()) {
+    e.weightPower = weight === 0n ? 0n : (e.weight * slice) / weight;
+    e.power = e.wallet + e.unclaimed + e.weightPower;
+    e.positions.sort((a, b) => (a.weight === b.weight ? 0 : a.weight > b.weight ? -1 : 1));
+  }
+  return { height, slice, weight, total: weight === 0n ? slice : 2n * slice, byAddress };
+}
+
+/** An address's power under the rule (zero for one the snapshot does not know). */
+export function powerOf(split: SplitPower, address: string): bigint {
+  return split.byAddress.get(address)?.power ?? 0n;
 }

@@ -27,7 +27,6 @@ import { useProposerEligibility } from '@/hooks/useProposerEligibility';
 import { effectiveDelegatorMeta, resolveDelegationState, type DelegatorBundle } from '@surtur/shared';
 import { fetchSupplyAndHolders } from '@/lib/dao/governance';
 import Toast from '@/components/Toast';
-import { explorerAddressUrl } from '@/lib/config';
 import { getDao, type DaoDefinition } from '@/daos';
 import type { Proposal } from '@/lib/dao/types';
 import {
@@ -136,6 +135,7 @@ function ProposalRow({
   proposerDelegation?: { id: string; name: string; nameZh?: string; icon?: string };
 }) {
   const { t, p, locale } = useI18n();
+  const router = useRouter();
   const open = proposal.status === 'open';
   const blocksLeft =
     open && proposal.endBlock && height !== null ? proposal.endBlock - height : null;
@@ -205,13 +205,13 @@ function ProposalRow({
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              window.open(explorerAddressUrl(proposal.author), '_blank', 'noopener,noreferrer');
+              router.push(p(`/proposals/${dao.id}/address/${proposal.author}`));
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
                 e.stopPropagation();
-                window.open(explorerAddressUrl(proposal.author), '_blank', 'noopener,noreferrer');
+                router.push(p(`/proposals/${dao.id}/address/${proposal.author}`));
               }
             }}
           >

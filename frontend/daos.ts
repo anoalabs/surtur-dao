@@ -81,7 +81,8 @@ export interface DaoDefinition {
    * it until it is claimed, and the DAO excludes the vaults from circulation — so a position's
    * unclaimed emission counts for its HOLDER's power and joins the circulating supply, read from
    * the vaults' own records at the same height (shared `vaultPower.ts`). Enforced by surtur
-   * nodes AND re-checked client-side.
+   * nodes AND re-checked client-side. Its `weight` entry is THE 50 / 50 RULE: from that fork
+   * height power is half SLICE, half the positions' live weight.
    */
   vaultPositions?: VaultPositions;
 }
@@ -147,7 +148,17 @@ export const DAOS: DaoDefinition[] = [
     },
     // the TORTILLA vault 4:55 and the wTACO vault 4:56; every position is a clone of the token
     // template 4:45. From block 971,000 (2026 10 11): what was judged before keeps its verdict.
-    vaultPositions: { vaults: ['4:55', '4:56'], tokenFactory: '4:45', fromHeight: 971_000 },
+    // THE 50 / 50 RULE (2026 12 07, the operator: most of the community burns its SLICE into weight
+    // with Burn2Compound and had no vote for it): from block 980,000 voting power is half the SLICE
+    // people hold, half the LIVE weight of the TORTILLA vault's positions (shared `vaultPower.ts`
+    // `splitPower`; the wTACO vault has no weight). EVERY NODE MUST RUN THIS BUILD BEFORE THAT
+    // BLOCK — move the height if they will not. Earlier proposals keep their verdicts.
+    vaultPositions: {
+      vaults: ['4:55', '4:56'],
+      tokenFactory: '4:45',
+      fromHeight: 971_000,
+      weight: { vaults: ['4:55'], fromHeight: 980_000 },
+    },
   },
 ];
 

@@ -32,10 +32,9 @@ import {
   type DelegatorBundle,
 } from '@surtur/shared';
 import { buildVoteMessage, formatTokenCompact, shortAddress } from '@/lib/dao/format';
-import { explorerAddressUrl } from '@/lib/config';
 import type { DaoDefinition } from '@/daos';
 import { resolveThreshold, thresholdPower as thresholdPowerOf } from '@surtur/shared';
-import { PhArrowRight, PhArrowUpRight } from '@/components/PhosphorIcons';
+import { PhArrowRight } from '@/components/PhosphorIcons';
 import Skeleton from '@/components/Skeleton';
 import TokenIcon from '@/components/TokenIcon';
 import { useI18n } from '@/hooks/useI18n';
@@ -762,11 +761,9 @@ export default function VotingSection({ voting }: { voting: VotingState }) {
                   </div>
                 </Link>
               ) : (
-                <a
+                <Link
                   key={row.address}
-                  href={explorerAddressUrl(row.address)}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href={pHref(`/proposals/${dao?.id}/address/${row.address}`)}
                   className="oa-row group px-5 py-3.5 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0 flex items-center gap-2.5">
@@ -780,7 +777,7 @@ export default function VotingSection({ voting }: { voting: VotingState }) {
                           {t('votes.you')}
                         </span>
                       )}
-                      <PhArrowUpRight
+                      <PhArrowRight
                         size={13}
                         className="shrink-0 text-[color:var(--oa-ink-tertiary)] opacity-0 group-hover:opacity-100"
                       />
@@ -790,7 +787,7 @@ export default function VotingSection({ voting }: { voting: VotingState }) {
                     {formatTokenCompact(row.amount)}
                     <TokenIcon id={votingTokenId} symbol={votingSymbol} size="xs" />
                   </div>
-                </a>
+                </Link>
               ),
             )}
 

@@ -33,6 +33,8 @@ import {
   type ProposalWire,
   type ResolutionWire,
   type VoteWire,
+  powerOf,
+  splitPower,
   vaultUnclaimed,
   type EspoBatch,
 } from '@surtur/shared';
@@ -365,12 +367,17 @@ export class NodeDaoStore implements DaoStore {
             return dao.vaultPositions ? vaultUnclaimed(dao, espoBatchFor(network), row.proposal.startBlock) : null;
           }),
         );
+        // THE 50 / 50 RULE, where a start block is past its fork: the snapshot replaces both figures
+        const splitByRow = await Promise.all(
+          list.map((row) => splitPower(this.getDao(row.proposal.daoId)!, espoBatchFor(network), row.proposal.startBlock)),
+        );
         list.forEach((row, i) => {
           const dao = this.getDao(row.proposal.daoId)!;
           const unclaimed = unclaimedByRow[i];
+          const split = splitByRow[i];
           const unclaimedOf = (a: string) => unclaimed?.byAddress.get(a) ?? 0n;
           const rawSupply = BigInt(String(byId.get(`s-${i}`)?.supply ?? 0));
-          const supply = subtractNonCirculating(dao, rawSupply, byId, `nc-${i}`) + (unclaimed?.total ?? 0n);
+          let supply = subtractNonCirculating(dao, rawSupply, byId, `nc-${i}`) + (unclaimed?.total ?? 0n);
           // an excluded address has no governance power
           let held = isNonCirculatingAddress(dao, row.proposal.proposer)
             ? 0n
@@ -382,6 +389,10 @@ export class NodeDaoStore implements DaoStore {
             );
             held += unclaimedOf(member);
           });
+          if (split) {
+            supply = split.total;
+            held = [row.proposal.proposer, ...(membersByRow.get(row.proposal.id) ?? [])].reduce((sum, a) => sum + powerOf(split, a), 0n);
+          }
           if (rawSupply <= 0n) {
             // Espo's versioned view isn't materialized for that block yet
             // (exact-tip race) — trust the node for now, judge next fetch.
@@ -669,12 +680,18 @@ export class NodeDaoStore implements DaoStore {
             return dao.vaultPositions ? vaultUnclaimed(dao, espoBatchFor(network), bundle.delegator.createdAtBlock) : null;
           }),
         );
+        const splitByRow = await Promise.all(
+          list.map((bundle) => splitPower(this.getDao(bundle.delegator.daoId)!, espoBatchFor(network), bundle.delegator.createdAtBlock)),
+        );
         list.forEach((bundle, i) => {
           const dao = this.getDao(bundle.delegator.daoId)!;
           const unclaimed = unclaimedByRow[i];
+          const split = splitByRow[i];
           const rawSupply = BigInt(String(byId.get(`s-${i}`)?.supply ?? 0));
-          const supply = subtractNonCirculating(dao, rawSupply, byId, `nc-${i}`) + (unclaimed?.total ?? 0n);
-          const held = isNonCirculatingAddress(dao, bundle.delegator.delegator)
+          const supply = split ? split.total : subtractNonCirculating(dao, rawSupply, byId, `nc-${i}`) + (unclaimed?.total ?? 0n);
+          const held = split
+            ? powerOf(split, bundle.delegator.delegator)
+            : isNonCirculatingAddress(dao, bundle.delegator.delegator)
             ? 0n
             : BigInt(String(byId.get(`b-${i}`)?.balances?.[dao.votingToken.alkaneId] ?? 0)) +
               (unclaimed?.byAddress.get(bundle.delegator.delegator) ?? 0n);

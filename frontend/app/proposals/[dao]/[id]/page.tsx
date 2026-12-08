@@ -232,14 +232,12 @@ export default function ProposalDetailPage() {
                     : proposerDelegation.name}
                 </Link>
               ) : (
-              <a
-                href={explorerAddressUrl(proposal.author)}
-                target="_blank"
-                rel="noopener noreferrer"
+              <Link
+                href={p(`/proposals/${dao.id}/address/${proposal.author}`)}
                 className="oa-hoverable text-[color:var(--oa-ink)] hover:underline"
               >
                 {shortAddress(proposal.author)}
-              </a>
+              </Link>
               )}
             </span>
             {proposal.status === 'open' && (

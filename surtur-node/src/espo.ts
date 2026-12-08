@@ -3,7 +3,7 @@
  * pass `height` to read the world as of a block.
  */
 
-import { isNonCirculatingAddress, nonCirculatingRequests, subtractNonCirculating, vaultUnclaimed } from '@surtur/shared';
+import { isNonCirculatingAddress, nonCirculatingRequests, powerOf, splitPower, subtractNonCirculating, vaultUnclaimed } from '@surtur/shared';
 import {
   computeDelegatedTally,
   resolveDelegationState,
@@ -78,6 +78,15 @@ async function shareMeets(
 ): Promise<boolean> {
   const run = async (height?: number) => {
     const h = height !== undefined ? { height } : {};
+    // THE 50 / 50 RULE (from its fork height): half SLICE, half vault weight — the snapshot carries
+    // every address's power and the base the threshold is a share of
+    const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), height);
+    if (split) {
+      return {
+        supply: split.total,
+        held: [address, ...extraAddresses].reduce((sum, a) => sum + powerOf(split, a), 0n),
+      };
+    }
     const results = await espoBatch(dao.espoUrl, [
       {
         jsonrpc: '2.0',
@@ -129,7 +138,7 @@ async function shareMeets(
   return state.held >= thresholdPower(state.supply, pctg);
 }
 
-/** A vote is valid from any address holding ANY amount of the voting token — in its wallet, or unclaimed in a vault position. */
+/** A vote is valid from any address holding ANY amount of the voting token — in its wallet, or unclaimed in a vault position — or, under the 50 / 50 rule, any vault weight. */
 export async function voterHoldsToken(dao: OrchestratorDao, address: string): Promise<boolean> {
   // an address the DAO keeps out of circulation cannot vote
   if (isNonCirculatingAddress(dao, address)) return false;
@@ -143,6 +152,8 @@ export async function voterHoldsToken(dao: OrchestratorDao, address: string): Pr
   ]);
   if (votingBalanceOf(dao, results.get('balance')) > 0n) return true;
   if (!dao.vaultPositions) return false;
+  const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r));
+  if (split) return powerOf(split, address) > 0n;
   const unclaimed = await vaultUnclaimed(dao, (r) => espoBatch(dao.espoUrl, r));
   return (unclaimed.byAddress.get(address) ?? 0n) > 0n;
 }
@@ -190,6 +201,24 @@ export async function computeVerdict(
   }
 
   const addresses = [...priced];
+  // Pass threshold in force AT the end block — finalized verdicts are
+  // immune to later fork entries.
+  const pctg = resolveThreshold(dao.votePassThreshold, endBlock);
+
+  // THE 50 / 50 RULE at the end block: each priced address's power is its SLICE plus its vault
+  // weight, the base is the snapshot's total
+  const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), endBlock);
+  if (split) {
+    const tally = computeDelegatedTally({
+      votes: votes.filter((v) => v.choice === 'for'),
+      balances: new Map(addresses.map((address) => [address, powerOf(split, address)])),
+      actions,
+      delegatorsBySigner,
+      evalHeight: endBlock,
+    });
+    return tally.forPower >= thresholdPower(split.total, pctg) ? 'passed' : 'rejected';
+  }
+
   const requests: any[] = [
     {
       jsonrpc: '2.0',
@@ -226,8 +255,5 @@ export async function computeVerdict(
     evalHeight: endBlock,
   });
 
-  // Pass threshold in force AT the end block — finalized verdicts are
-  // immune to later fork entries.
-  const pctg = resolveThreshold(dao.votePassThreshold, endBlock);
   return tally.forPower >= thresholdPower(supply, pctg) ? 'passed' : 'rejected';
 }
