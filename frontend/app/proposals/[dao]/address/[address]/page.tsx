@@ -21,7 +21,7 @@ import { formatTokenCompact } from '@/lib/dao/format';
 import { explorerAddressUrl } from '@/lib/config';
 import { PhArrowUpRight } from '@/components/PhosphorIcons';
 import Skeleton from '@/components/Skeleton';
-import TokenIcon from '@/components/TokenIcon';
+import VpUnit from '@/components/VpUnit';
 
 /** a ÷ b as a percentage with two decimals ("12.34%"); "0%" for an empty base */
 function pctOf(a: bigint, b: bigint): string {
@@ -103,7 +103,7 @@ export default function AddressPowerPage() {
 
   const failed = (rule ? splitQuery.isError : holdersQuery.isError) && !view;
   const symbol = dao.votingToken.symbol;
-  const icon = <TokenIcon id={dao.votingToken.alkaneId} symbol={symbol} size="xs" />;
+  const icon = <VpUnit />;
   const pending = rule && height !== null && height < rule.fromHeight;
   const slicePct = view && view.power > 0n ? Number((view.slice * 10_000n) / view.power) / 100 : 0;
 
@@ -147,7 +147,7 @@ export default function AddressPowerPage() {
               <>
                 <div className="mt-1 text-3xl font-semibold tabular-nums flex items-center gap-2">
                   {formatTokenCompact(view.power)}
-                  <TokenIcon id={dao.votingToken.alkaneId} symbol={symbol} size="sm" />
+                  <VpUnit size="lg" />
                 </div>
                 <div className="mt-1 text-sm text-[color:var(--oa-ink-secondary)] tabular-nums">
                   {view.power > 0n ? t('addr.share', { pct: pctOf(view.power, view.total) }) : t('addr.noPower')}
@@ -187,11 +187,11 @@ export default function AddressPowerPage() {
               </div>
               <div className="pl-4 flex items-center justify-between gap-3 text-sm text-[color:var(--oa-ink-secondary)]">
                 <span>{t('addr.wallet')}</span>
-                <span className="tabular-nums">{formatTokenCompact(view.wallet)}</span>
+                <span className="tabular-nums">{formatTokenCompact(view.wallet)} {symbol}</span>
               </div>
               <div className="pl-4 flex items-center justify-between gap-3 text-sm text-[color:var(--oa-ink-secondary)]">
                 <span>{t('addr.unclaimed')}</span>
-                <span className="tabular-nums">{formatTokenCompact(view.unclaimed)}</span>
+                <span className="tabular-nums">{formatTokenCompact(view.unclaimed)} {symbol}</span>
               </div>
             </div>
 

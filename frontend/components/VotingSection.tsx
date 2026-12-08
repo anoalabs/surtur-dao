@@ -36,7 +36,7 @@ import type { DaoDefinition } from '@/daos';
 import { resolveThreshold, thresholdPower as thresholdPowerOf } from '@surtur/shared';
 import { PhArrowRight } from '@/components/PhosphorIcons';
 import Skeleton from '@/components/Skeleton';
-import TokenIcon from '@/components/TokenIcon';
+import VpUnit from '@/components/VpUnit';
 import { useI18n } from '@/hooks/useI18n';
 import type { MessageKey } from '@/i18n';
 
@@ -572,7 +572,7 @@ export default function VotingSection({ voting }: { voting: VotingState }) {
                 <span className="inline-flex items-center gap-1">
                   {t('votes.moreNeeded', { pct: fmtPct(pct(neededPower, supply)) })} (
                   <span className="text-[color:var(--oa-ink)]">{formatTokenCompact(neededPower)}</span>
-                  <TokenIcon id={votingTokenId} symbol={votingSymbol} size="xs" />)
+                  <VpUnit />)
                 </span>
               ) : (
                 <span className="text-[color:var(--oa-success)]">{t('votes.thresholdReached')}</span>
@@ -641,7 +641,7 @@ export default function VotingSection({ voting }: { voting: VotingState }) {
                     />
                     {fmtPct(pct(s.power, tally.total))}% (
                     <span className="text-[color:var(--oa-ink)]">{formatTokenCompact(s.power)}</span>
-                    <TokenIcon id={votingTokenId} symbol={votingSymbol} size="xs" />)
+                    <VpUnit />)
                   </span>
                 )}
               </div>
@@ -758,7 +758,7 @@ export default function VotingSection({ voting }: { voting: VotingState }) {
                   </div>
                   <div className="text-sm font-medium tabular-nums shrink-0 flex items-center gap-1.5">
                     {formatTokenCompact(row.amount)}
-                    <TokenIcon id={votingTokenId} symbol={votingSymbol} size="xs" />
+                    <VpUnit />
                   </div>
                 </Link>
               ) : (
@@ -786,7 +786,7 @@ export default function VotingSection({ voting }: { voting: VotingState }) {
                   </div>
                   <div className="text-sm font-medium tabular-nums shrink-0 flex items-center gap-1.5">
                     {formatTokenCompact(row.amount)}
-                    <TokenIcon id={votingTokenId} symbol={votingSymbol} size="xs" />
+                    <VpUnit />
                   </div>
                 </Link>
               ),

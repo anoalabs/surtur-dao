@@ -163,6 +163,10 @@ export const MESSAGES = {
   },
   'dlg.totalPower': { en: 'Total delegated', zh: '合计委托' },
   'dlg.members': { en: 'Members', zh: '成员' },
+  'dlg.shareOfAll': { en: '({pct} of all voting power)', zh: '（占全部投票权的 {pct}）' },
+  // The unit of voting power
+  'unit.vp': { en: 'VP', zh: 'VP' },
+  'unit.vpTitle': { en: 'Voting power', zh: '投票权' },
   'dlg.owner': { en: 'Owner', zh: '所有者' },
   // An address's page for one DAO (/proposals/<dao>/address/<address>)
   'addr.title': { en: 'Voter', zh: '投票者' },
@@ -357,8 +361,8 @@ export const MESSAGES = {
     zh: '区块 {block} 已过去 — 当前区块为 {tip}。',
   },
   'create.thresholdError': {
-    en: 'You need at least {pct}% of circulating {symbol} to create a proposal (you hold {held}%).',
-    zh: '创建提案需要至少 {pct}% 的流通 {symbol}（你持有 {held}%）。',
+    en: 'You need at least {pct}% of all voting power to create a proposal (you hold {held}%).',
+    zh: '创建提案需要至少占全部投票权的 {pct}%（你持有 {held}%）。',
   },
 
   // Validation (zod)

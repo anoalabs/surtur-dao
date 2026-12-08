@@ -29,7 +29,13 @@ import { formatTokenCompact, shortAddress, stripLeadingEmptyBlocks } from '@/lib
 import { PhArrowRight } from '@/components/PhosphorIcons';
 import MarkdownEditor from '@/components/MarkdownEditor';
 import Skeleton from '@/components/Skeleton';
-import TokenIcon from '@/components/TokenIcon';
+import VpUnit from '@/components/VpUnit';
+
+/** a ÷ b as a percentage with two decimals ("12.34%") */
+function sharePct(a: bigint, b: bigint): string {
+  if (b <= 0n) return '0%';
+  return `${(Number((a * 1_000_000n) / b) / 10_000).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
+}
 
 export default function DelegationDetailPage() {
   const params = useParams<{ dao: string; id: string }>();
@@ -83,6 +89,7 @@ export default function DelegationDetailPage() {
     placeholderData: (prev) => prev,
   });
   const holders = holdersQuery.data?.holders ?? null;
+  const totalPower = holdersQuery.data?.supply ?? null;
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -272,11 +279,12 @@ export default function DelegationDetailPage() {
               <span className="text-[color:var(--oa-ink)] font-medium tabular-nums">
                 {holders === null ? '—' : formatTokenCompact(stats.power)}
               </span>
-              <TokenIcon
-                id={dao.votingToken.alkaneId}
-                symbol={dao.votingToken.symbol}
-                size="xs"
-              />
+              <VpUnit />
+              {holders !== null && totalPower !== null && totalPower > 0n && (
+                <span className="text-[color:var(--oa-ink-tertiary)] tabular-nums">
+                  {t('dlg.shareOfAll', { pct: sharePct(stats.power, totalPower) })}
+                </span>
+              )}
             </span>
           </div>
         </div>
@@ -343,11 +351,7 @@ export default function DelegationDetailPage() {
                 </span>
                 <span className="text-sm font-medium tabular-nums shrink-0 flex items-center gap-1.5">
                   {formatTokenCompact(row.amount)}
-                  <TokenIcon
-                    id={dao.votingToken.alkaneId}
-                    symbol={dao.votingToken.symbol}
-                    size="xs"
-                  />
+                  <VpUnit />
                 </span>
               </Link>
             ))}

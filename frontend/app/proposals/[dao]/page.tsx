@@ -39,6 +39,7 @@ import ProposalStatusPill from '@/components/ProposalStatusPill';
 import { daoDescription, proposalTitle } from '@/i18n';
 import { useI18n } from '@/hooks/useI18n';
 import TokenIcon from '@/components/TokenIcon';
+import VpUnit from '@/components/VpUnit';
 import Skeleton from '@/components/Skeleton';
 
 const PAGE_SIZE = 10;
@@ -71,11 +72,14 @@ function DelegationRow({
   bundle,
   members,
   power,
+  totalPower,
 }: {
   dao: DaoDefinition;
   bundle: DelegatorBundle;
   members: number;
   power: bigint;
+  /** all the voting power there is (null while loading): the row says the delegation's share of it */
+  totalPower: bigint | null;
 }) {
   const { t, p, locale } = useI18n();
   const meta = effectiveDelegatorMeta(bundle);
@@ -106,10 +110,13 @@ function DelegationRow({
         <div className="text-right">
           <div className="text-sm font-medium tabular-nums flex items-center justify-end gap-1.5">
             {formatTokenCompact(power)}
-            <TokenIcon id={dao.votingToken.alkaneId} symbol={dao.votingToken.symbol} size="xs" />
+            <VpUnit />
           </div>
           <div className="mt-0.5 text-xs text-[color:var(--oa-ink-secondary)] tabular-nums">
             {members === 1 ? t('dlg.addressOne') : t('dlg.addresses', { n: members.toLocaleString() })}
+            {totalPower !== null && totalPower > 0n && (
+              <> · {(Number((power * 1_000_000n) / totalPower) / 10_000).toLocaleString(undefined, { maximumFractionDigits: 2 })}%</>
+            )}
           </div>
         </div>
         <ChevronRight size={15} className="text-[color:var(--oa-ink-tertiary)]" />
@@ -500,7 +507,7 @@ export default function DaoProposalsPage() {
             ) : totalPower !== null ? (
               <>
                 <span className="text-[color:var(--oa-ink)] tabular-nums">{formatTokenCompact(totalPower)}</span>
-                <TokenIcon id={dao.votingToken.alkaneId} symbol={dao.votingToken.symbol} size="xs" />
+                <VpUnit />
               </>
             ) : (
               <Skeleton className="h-4 w-20" />
@@ -570,6 +577,7 @@ export default function DaoProposalsPage() {
                   bundle={bundle}
                   members={members}
                   power={power}
+                  totalPower={totalPower}
                 />
               ))}
             </div>
@@ -658,11 +666,7 @@ export default function DaoProposalsPage() {
           <span className="font-medium tabular-nums">
             {formatTokenCompact(activeEligibility.requiredAmount)}
           </span>
-          <TokenIcon
-            id={dao.votingToken.alkaneId}
-            symbol={dao.votingToken.symbol}
-            size="xs"
-          />
+          <VpUnit />
           <span className="text-[color:var(--oa-ink-secondary)]">{t('dao.toastNeedSuffix')}</span>
         </Toast>
       )}
