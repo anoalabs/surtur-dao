@@ -46,8 +46,13 @@ import { relayToPeers } from './relay';
 
 export const router = Router();
 
+/** 'split-weight' = the 50 / 50 rule (shared `splitPower`). */
+const POWER_RULES = ['split-weight'];
+
 router.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'surtur-node' });
+  // `rules`: the judging rules this build knows — the orchestrator adopts a verdict under a rule
+  // only from a node that names it (an older build keeps judging the old way, silently)
+  res.json({ ok: true, service: 'surtur-node', rules: POWER_RULES });
 });
 
 /**

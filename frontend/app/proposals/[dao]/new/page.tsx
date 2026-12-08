@@ -257,7 +257,8 @@ export default function NewProposalPage() {
       // the client check just fails fast with a friendly message.
       const proposalPct = resolveThreshold(dao.proposalThreshold, finalStart);
       if (proposalPct > 0) {
-        const { supply, holders } = await fetchSupplyAndHolders(dao);
+        // judged under the rule of the START block, as the nodes do (the 50 / 50 fork)
+        const { supply, holders } = await fetchSupplyAndHolders(dao, undefined, finalStart);
         const balancesByAddress = new Map(holders.map((h) => [h.address, h.amount]));
         let mine = balancesByAddress.get(session.account.address) ?? 0n;
         // Delegation owners propose with delegated power (members at the

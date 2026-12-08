@@ -33,7 +33,13 @@ function pctOf(a: bigint, b: bigint): string {
 export default function AddressPowerPage() {
   const params = useParams<{ dao: string; address: string }>();
   const dao = getDao(params?.dao);
-  const address = decodeURIComponent(params?.address ?? '');
+  const address = useMemo(() => {
+    try {
+      return decodeURIComponent(params?.address ?? '');
+    } catch {
+      return params?.address ?? '';
+    }
+  }, [params?.address]);
   const { t, p } = useI18n();
   const router = useRouter();
   const { session } = useVendorWallet();
@@ -90,7 +96,7 @@ export default function AddressPowerPage() {
   if (!dao) {
     return (
       <main className="max-w-3xl mx-auto px-5 py-10 text-sm text-[color:var(--oa-ink-secondary)]">
-        {t('addr.noPower')}
+        {t('dao.notFound')}
       </main>
     );
   }
@@ -130,7 +136,9 @@ export default function AddressPowerPage() {
           </a>
 
           <div className="mt-5">
-            <div className="text-sm text-[color:var(--oa-ink-secondary)]">{t('addr.power')}</div>
+            <div className="text-sm text-[color:var(--oa-ink-secondary)]">
+              {pending ? t('addr.powerFrom', { height: rule.fromHeight.toLocaleString() }) : t('addr.power')}
+            </div>
             {failed ? (
               <div className="mt-1 text-sm text-[color:var(--oa-ink-secondary)]">{t('addr.loadError')}</div>
             ) : view === null ? (

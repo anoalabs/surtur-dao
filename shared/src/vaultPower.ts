@@ -381,17 +381,14 @@ async function readVaultPositions(
   // records[vault][prefix]: key hex -> value hex
   const records: Map<string, string>[][] = vp.vaults.map(() => PREFIXES.map(() => new Map()));
   type Chunk = { v: number; k: number; keys: string[]; page: number };
-  let pending: Chunk[] = [];
-  vp.vaults.forEach((vault, v) => {
-    if (!accs[v]) return; // a vault espo knows nothing of (not initialized at this height)
-    const kinds = weightVaults.includes(vault) ? [0, 1, 2] : [0];
-    for (const k of kinds) {
-      for (let i = 0; i < candidates.length; i += KEY_CHUNK) {
-        pending.push({ v, k, keys: candidates.slice(i, i + KEY_CHUNK).map((id) => recordKeyHex(PREFIXES[k], id)), page: 1 });
-      }
-    }
-  });
-  while (pending.length > 0) {
+  const chunksOf = (v: number, k: number, ids: string[]): Chunk[] => {
+    const out: Chunk[] = [];
+    for (let i = 0; i < ids.length; i += KEY_CHUNK) out.push({ v, k, keys: ids.slice(i, i + KEY_CHUNK).map((id) => recordKeyHex(PREFIXES[k], id)), page: 1 });
+    return out;
+  };
+  const readChunks = async (chunks: Chunk[]) => {
+   let pending = chunks;
+   while (pending.length > 0) {
     const batch = pending;
     pending = [];
     const results = await espo(
@@ -406,7 +403,20 @@ async function readVaultPositions(
       if (result.has_more) pending.push({ ...c, page: c.page + 1 });
       else if (result.total !== undefined && c.page * KEY_CHUNK < result.total) throw new Error(`espo get_keys: ${result.total} keys, ${c.page * KEY_CHUNK} read`);
     });
-  }
+   }
+  };
+  // a vault espo knows nothing of (not initialized at this height) is not read; neither is one whose
+  // accumulator is still zero (nothing is claimable there) — unless its WEIGHT is wanted
+  const read = vp.vaults.map((vault, v) => globals[v] !== null && (accs[v] !== 0n || weightVaults.includes(vault)));
+  await readChunks(vp.vaults.flatMap((_, v) => (read[v] ? chunksOf(v, 0, candidates) : [])));
+  // the weight's two side records, only for the ids that ARE positions (most clones are not)
+  await readChunks(
+    vp.vaults.flatMap((vault, v) => {
+      if (!read[v] || !weightVaults.includes(vault)) return [];
+      const ids = candidates.filter((id) => records[v][0].has(recordKeyHex('/pos/', id)));
+      return [...chunksOf(v, 1, ids), ...chunksOf(v, 2, ids)];
+    }),
+  );
 
   // 3) each position's claimable SLICE and weight, under its holder
   const positions: VaultPosition[] = [];
@@ -525,12 +535,6 @@ export interface SplitPower {
   byAddress: Map<string, AddressPower>;
 }
 
-/** Whether the 50 / 50 rule judges a read at `height`. */
-export function splitRuleAt(dao: VaultDao, height: number): boolean {
-  const rule = dao.vaultPositions?.weight;
-  return Boolean(rule && rule.vaults.length > 0 && height >= rule.fromHeight);
-}
-
 const TOKEN_HOLDERS_LIMIT = 1_000_000;
 
 export interface SplitOptions {
@@ -562,6 +566,46 @@ export async function splitPower(dao: SplitDao, espo: EspoBatch, atHeight?: numb
     if (tip < rule.fromHeight) return null;
   }
 
+  return splitSnapshot(dao, vp, rule, espo, atHeight);
+}
+
+/**
+ * ONE READ PER (DAO, HEIGHT): a snapshot is the whole DAO's — every holder, every position — and a
+ * vote, a threshold check and a page all ask for the same one, so it is shared (in flight too). A
+ * pinned height never changes and is kept a while; a live read is kept a few seconds (a block is ten
+ * minutes). An empty snapshot is never kept: espo's view of the tip's block may not be there yet.
+ */
+const SNAPSHOT_LIVE_MS = 15_000;
+const SNAPSHOT_PINNED_MS = 600_000;
+const SNAPSHOT_MAX = 32;
+const snapshots = new Map<string, { until: number; value: Promise<SplitPower> }>();
+
+function splitSnapshot(dao: SplitDao, vp: VaultPositions, rule: VotingWeightRule, espo: EspoBatch, atHeight?: number): Promise<SplitPower> {
+  const source = (dao as { espoUrl?: string; espoNetwork?: string }).espoUrl ?? (dao as { espoNetwork?: string }).espoNetwork ?? '';
+  const key = JSON.stringify([source, dao.votingToken.alkaneId, vp.vaults, vp.tokenFactory, rule.vaults, dao.nonCirculating?.addresses ?? [], atHeight ?? 'live']);
+  const now = Date.now();
+  const hit = snapshots.get(key);
+  if (hit && hit.until > now) return hit.value;
+  const value = readSplit(dao, vp, rule, espo, atHeight);
+  snapshots.set(key, { until: now + (atHeight === undefined ? SNAPSHOT_LIVE_MS : SNAPSHOT_PINNED_MS), value });
+  value.then(
+    (snapshot) => {
+      if (snapshot.slice === 0n && snapshots.get(key)?.value === value) snapshots.delete(key);
+    },
+    () => {
+      if (snapshots.get(key)?.value === value) snapshots.delete(key);
+    },
+  );
+  if (snapshots.size > SNAPSHOT_MAX) {
+    for (const [k, entry] of snapshots) {
+      if (snapshots.size <= SNAPSHOT_MAX) break;
+      if (entry.value !== value) snapshots.delete(k);
+    }
+  }
+  return value;
+}
+
+async function readSplit(dao: SplitDao, vp: VaultPositions, rule: VotingWeightRule, espo: EspoBatch, atHeight?: number): Promise<SplitPower> {
   const [{ height, positions }, tokenHolders] = await Promise.all([
     readVaultPositions(dao, vp, espo, atHeight, rule.vaults),
     espo([req('holders', 'essentials.get_holders', withHeight({ alkane: dao.votingToken.alkaneId, page: 1, limit: TOKEN_HOLDERS_LIMIT }, atHeight))]),

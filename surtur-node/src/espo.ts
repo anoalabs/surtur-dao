@@ -80,7 +80,10 @@ async function shareMeets(
     const h = height !== undefined ? { height } : {};
     // THE 50 / 50 RULE (from its fork height): half SLICE, half vault weight — the snapshot carries
     // every address's power and the base the threshold is a share of
-    const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), height);
+    // THE RULE IS THE ONE OF THE BLOCK BEING JUDGED (`atBlock`), also when the figures are read live
+    // because that block is not mined yet: a proposal starting past the fork is judged 50 / 50
+    // even while the tip is before it, and the site's later pinned re-check agrees
+    const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), height, { ruleHeight: atBlock });
     if (split) {
       return {
         supply: split.total,
@@ -212,6 +215,9 @@ export async function computeVerdict(
   // address's power is its SLICE plus its vault weight, the base is the snapshot's total
   const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), endBlock, { ruleHeight: startBlock });
   if (split) {
+    // an EMPTY snapshot is espo not having the end block's view yet, never a DAO without holders:
+    // a zero base would pass anything (0 >= 0) and the verdict is persisted — refuse, retry later
+    if (split.total <= 0n) throw new Error(`no voting power read at block ${endBlock} — retrying`);
     const tally = computeDelegatedTally({
       votes: votes.filter((v) => v.choice === 'for'),
       balances: new Map(addresses.map((address) => [address, powerOf(split, address)])),

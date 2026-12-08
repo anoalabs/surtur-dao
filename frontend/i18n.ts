@@ -168,6 +168,7 @@ export const MESSAGES = {
   'addr.title': { en: 'Voter', zh: '投票者' },
   'addr.viewOnEspo': { en: 'View on espo', zh: '在 espo 上查看' },
   'addr.power': { en: 'Voting power', zh: '投票权' },
+  'addr.powerFrom': { en: 'Voting power from block {height} (preview)', zh: '自区块 {height} 起的投票权（预览）' },
   'addr.share': { en: '{pct} of all voting power', zh: '占全部投票权的 {pct}' },
   'addr.breakdown': { en: 'Where it comes from', zh: '投票权来源' },
   'addr.fromSlice': { en: 'From {symbol}', zh: '来自 {symbol}' },

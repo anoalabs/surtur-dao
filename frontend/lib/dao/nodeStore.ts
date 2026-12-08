@@ -147,6 +147,15 @@ const espoBatchFor =
     return new Map((Array.isArray(json) ? json : [json]).map((e: any) => [String(e?.id), e?.result]));
   };
 
+/**
+ * The judging rule a cached threshold verdict was reached under, for its cache key: a block past the
+ * 50 / 50 fork is judged differently, and moving the fork height must re-judge.
+ */
+function ruleTag(dao: { vaultPositions?: { weight?: { fromHeight: number } } }, height: number): string {
+  const rule = dao.vaultPositions?.weight;
+  return rule && height >= rule.fromHeight ? `:w${rule.fromHeight}` : '';
+}
+
 const thresholdVerdictCache = new ThresholdVerdictCache();
 
 export class NodeDaoStore implements DaoStore {
@@ -254,13 +263,13 @@ export class NodeDaoStore implements DaoStore {
       // block: verdicts are immutable for a GIVEN threshold, but a
       // schedule change (incl. retroactive ones) must re-judge.
       const pctg = resolveThreshold(dao.proposalThreshold, row.proposal.startBlock);
-      const cached = thresholdVerdictCache.get(`${row.proposal.id}:${pctg}`);
+      const cached = thresholdVerdictCache.get(`${row.proposal.id}:${pctg}${ruleTag(dao, row.proposal.startBlock)}`);
       if (cached !== undefined) {
         if (cached) passThrough.push(row);
         continue;
       }
       if (pctg <= 0) {
-        thresholdVerdictCache.set(`${row.proposal.id}:${pctg}`, true);
+        thresholdVerdictCache.set(`${row.proposal.id}:${pctg}${ruleTag(dao, row.proposal.startBlock)}`, true);
         passThrough.push(row);
       } else {
         needCheck.push(row);
@@ -360,16 +369,16 @@ export class NodeDaoStore implements DaoStore {
         const byId = new Map(
           (Array.isArray(json) ? json : [json]).map((e: any) => [String(e?.id), e?.result]),
         );
-        // the vaults' unclaimed SLICE at each start block: it joins the supply and the proposer's held
-        const unclaimedByRow = await Promise.all(
-          list.map((row) => {
-            const dao = this.getDao(row.proposal.daoId)!;
-            return dao.vaultPositions ? vaultUnclaimed(dao, espoBatchFor(network), row.proposal.startBlock) : null;
-          }),
-        );
         // THE 50 / 50 RULE, where a start block is past its fork: the snapshot replaces both figures
         const splitByRow = await Promise.all(
           list.map((row) => splitPower(this.getDao(row.proposal.daoId)!, espoBatchFor(network), row.proposal.startBlock)),
+        );
+        // before it: the vaults' unclaimed SLICE at each start block joins the supply and the proposer's held
+        const unclaimedByRow = await Promise.all(
+          list.map((row, i) => {
+            const dao = this.getDao(row.proposal.daoId)!;
+            return dao.vaultPositions && !splitByRow[i] ? vaultUnclaimed(dao, espoBatchFor(network), row.proposal.startBlock) : null;
+          }),
         );
         list.forEach((row, i) => {
           const dao = this.getDao(row.proposal.daoId)!;
@@ -401,7 +410,7 @@ export class NodeDaoStore implements DaoStore {
           }
           const pctg = resolveThreshold(dao.proposalThreshold, row.proposal.startBlock);
           const meets = held >= thresholdPower(supply, pctg);
-          thresholdVerdictCache.set(`${row.proposal.id}:${pctg}`, meets);
+          thresholdVerdictCache.set(`${row.proposal.id}:${pctg}${ruleTag(dao, row.proposal.startBlock)}`, meets);
           if (meets) valid.push(row);
         });
       } catch {
@@ -607,13 +616,13 @@ export class NodeDaoStore implements DaoStore {
       const dao = this.getDao(bundle.delegator.daoId);
       if (!dao) continue;
       const pctg = resolveThreshold(dao.delegatorThreshold ?? [], bundle.delegator.createdAtBlock);
-      const cached = thresholdVerdictCache.get(`dlg:${bundle.delegator.id}:${pctg}`);
+      const cached = thresholdVerdictCache.get(`dlg:${bundle.delegator.id}:${pctg}${ruleTag(dao, bundle.delegator.createdAtBlock)}`);
       if (cached !== undefined) {
         if (cached) passThrough.push(bundle);
         continue;
       }
       if (pctg <= 0) {
-        thresholdVerdictCache.set(`dlg:${bundle.delegator.id}:${pctg}`, true);
+        thresholdVerdictCache.set(`dlg:${bundle.delegator.id}:${pctg}${ruleTag(dao, bundle.delegator.createdAtBlock)}`, true);
         passThrough.push(bundle);
       } else {
         needCheck.push(bundle);
@@ -674,14 +683,14 @@ export class NodeDaoStore implements DaoStore {
         const byId = new Map(
           (Array.isArray(json) ? json : [json]).map((e: any) => [String(e?.id), e?.result]),
         );
-        const unclaimedByRow = await Promise.all(
-          list.map((bundle) => {
-            const dao = this.getDao(bundle.delegator.daoId)!;
-            return dao.vaultPositions ? vaultUnclaimed(dao, espoBatchFor(network), bundle.delegator.createdAtBlock) : null;
-          }),
-        );
         const splitByRow = await Promise.all(
           list.map((bundle) => splitPower(this.getDao(bundle.delegator.daoId)!, espoBatchFor(network), bundle.delegator.createdAtBlock)),
+        );
+        const unclaimedByRow = await Promise.all(
+          list.map((bundle, i) => {
+            const dao = this.getDao(bundle.delegator.daoId)!;
+            return dao.vaultPositions && !splitByRow[i] ? vaultUnclaimed(dao, espoBatchFor(network), bundle.delegator.createdAtBlock) : null;
+          }),
         );
         list.forEach((bundle, i) => {
           const dao = this.getDao(bundle.delegator.daoId)!;
@@ -706,7 +715,7 @@ export class NodeDaoStore implements DaoStore {
             bundle.delegator.createdAtBlock,
           );
           const meets = held >= thresholdPower(supply, pctg);
-          thresholdVerdictCache.set(`dlg:${bundle.delegator.id}:${pctg}`, meets);
+          thresholdVerdictCache.set(`dlg:${bundle.delegator.id}:${pctg}${ruleTag(dao, bundle.delegator.createdAtBlock)}`, meets);
           if (meets) valid.push(bundle);
         });
       } catch {

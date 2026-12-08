@@ -362,6 +362,8 @@ export async function fetchProposerShare(
   dao: DaoDefinition,
   address: string,
   memberAddresses: string[] = [],
+  /** the block the share is judged for (a proposal's start): it decides the rule; the tip when omitted */
+  ruleHeight?: number,
 ): Promise<{ supply: bigint; held: bigint }> {
   const results = await espoBatch(dao.espoNetwork, [
     supplyRequest(dao),
@@ -379,7 +381,7 @@ export async function fetchProposerShare(
       params: { address: member },
     })),
   ]);
-  const split = await splitPower(dao, espoFor(dao.espoNetwork));
+  const split = await splitPower(dao, espoFor(dao.espoNetwork), undefined, { ruleHeight });
   if (split) {
     return { supply: split.total, held: [address, ...memberAddresses].reduce((sum, a) => sum + powerOf(split, a), 0n) };
   }
@@ -441,6 +443,8 @@ export async function fetchVerdictSnapshots(
 export async function fetchSupplyAndHolders(
   dao: DaoDefinition,
   atHeight?: number,
+  /** the block the figures are judged for (a proposal's start): it decides the rule */
+  ruleHeight?: number,
 ): Promise<{
   supply: bigint;
   holders: TokenHolder[];
@@ -450,5 +454,5 @@ export async function fetchSupplyAndHolders(
     holdersRequest(dao, atHeight),
     ...nonCirculatingRequests(dao, atHeight),
   ]);
-  return withVaultPower(dao, atHeight, circulatingOf(dao, results), parseHolders(results.get('holders'), dao));
+  return withVaultPower(dao, atHeight, circulatingOf(dao, results), parseHolders(results.get('holders'), dao), ruleHeight);
 }
