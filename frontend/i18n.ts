@@ -51,6 +51,7 @@ export const MESSAGES = {
 
   // DAO proposals page
   'dao.reserves': { en: 'Reserves:', zh: '储备：' },
+  'dao.totalPower': { en: 'Total voting power:', zh: '总投票权：' },
   'dao.newProposal': { en: 'New proposal', zh: '创建提案' },
   'dao.colProposal': { en: 'Proposal', zh: '提案' },
   'dao.colTransfers': { en: 'Transfers', zh: '转账' },

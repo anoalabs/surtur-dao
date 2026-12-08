@@ -338,7 +338,8 @@ export default function DaoProposalsPage() {
   const delegationHoldersQuery = useQuery({
     queryKey: ['espo', dao?.espoNetwork, 'supply-holders', dao?.id, height],
     queryFn: () => fetchSupplyAndHolders(dao!),
-    enabled: !!dao && view === 'delegations' && height !== null,
+    // the header shows the total voting power on every view, so this is read whatever the tab
+    enabled: !!dao && height !== null,
     staleTime: Infinity,
     placeholderData: (prev) => prev,
   });
@@ -409,6 +410,7 @@ export default function DaoProposalsPage() {
     placeholderData: (prev) => prev,
   });
   const reserves = overviewQuery.data?.reserves ?? null;
+  const totalPower = delegationHoldersQuery.data?.supply ?? null;
   const treasuryUsd = overviewQuery.data?.treasuryUsd ?? null;
   const reservesUsd =
     reserves !== null && treasuryUsd !== null && reserves > 0n
@@ -488,6 +490,18 @@ export default function DaoProposalsPage() {
               <span className="text-[color:var(--oa-ink-tertiary)]">
                 (≈ {formatUsdCompact(reservesUsd)})
               </span>
+            )}
+          </div>
+          {/* The base every threshold is a share of: all the voting power there is. */}
+          <div className="mt-1 text-sm text-[color:var(--oa-ink-secondary)] inline-flex items-center gap-1.5">
+            {t('dao.totalPower')}{' '}
+            {totalPower !== null ? (
+              <>
+                <span className="text-[color:var(--oa-ink)] tabular-nums">{formatTokenCompact(totalPower)}</span>
+                <TokenIcon id={dao.votingToken.alkaneId} symbol={dao.votingToken.symbol} size="xs" />
+              </>
+            ) : (
+              <Skeleton className="h-4 w-20" />
             )}
           </div>
         </div>

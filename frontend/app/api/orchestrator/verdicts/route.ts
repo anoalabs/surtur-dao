@@ -55,6 +55,8 @@ const NODE_TIMEOUT_MS = 10_000;
 interface ProposalRowMeta {
   id: string;
   endBlock?: number;
+  /** decides the rule the proposal is tallied under (the 50 / 50 fork) */
+  startBlock?: number;
   status: string;
 }
 
@@ -71,6 +73,7 @@ async function fetchNodeRows(daoId: string): Promise<ProposalRowMeta[] | null> {
         return json.proposals.map((row: any) => ({
           id: String(row.proposal?.id ?? ''),
           endBlock: typeof row.proposal?.endBlock === 'number' ? row.proposal.endBlock : undefined,
+          startBlock: typeof row.proposal?.startBlock === 'number' ? row.proposal.startBlock : undefined,
           status: String(row.status ?? 'open'),
         }));
       }
@@ -176,7 +179,7 @@ async function sweepDao(dao: DaoDefinition, rows: ProposalRowMeta[]): Promise<vo
   const [snapshots, votesById, delegationCtx] = await Promise.all([
     fetchVerdictSnapshots(
       dao,
-      ended.map((row) => ({ proposalId: row.id, endBlock: row.endBlock! })),
+      ended.map((row) => ({ proposalId: row.id, endBlock: row.endBlock!, startBlock: row.startBlock })),
     ),
     Promise.all(ended.map(async (row) => [row.id, await fetchNodeVotes(row.id)] as const)).then(
       (pairs) => new Map(pairs),

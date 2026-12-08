@@ -118,11 +118,13 @@ async function withVaultPower(
   atHeight: number | undefined,
   supply: bigint,
   holders: TokenHolder[],
+  /** a proposal's start block: IT decides the rule (shared `SplitOptions.ruleHeight`) */
+  ruleHeight?: number,
 ): Promise<{ supply: bigint; holders: TokenHolder[] }> {
   if (!dao.vaultPositions) return { supply, holders };
   // THE 50 / 50 RULE (from its fork height): a holder is anyone with power — SLICE or vault weight —
   // its amount the power, the supply the snapshot's total
-  const split = await splitPower(dao, espoFor(dao.espoNetwork), atHeight);
+  const split = await splitPower(dao, espoFor(dao.espoNetwork), atHeight, { ruleHeight });
   if (split) return { supply: split.total, holders: holdersOfSplit(split) };
   const unclaimed = await vaultUnclaimed(dao, espoFor(dao.espoNetwork), atHeight);
   return { supply: supply + unclaimed.total, holders: holdersWithUnclaimed(holders, unclaimed) };
@@ -141,7 +143,7 @@ function holdersOfSplit(split: SplitPower): TokenHolder[] {
  */
 export async function fetchSplitPower(dao: DaoDefinition, atHeight?: number): Promise<SplitPower | null> {
   // a preview: the page shows the split before the fork too, and says from which block it counts
-  return splitPower(dao, espoFor(dao.espoNetwork), atHeight, true);
+  return splitPower(dao, espoFor(dao.espoNetwork), atHeight, { preview: true });
 }
 
 function holdersWithUnclaimed(holders: TokenHolder[], unclaimed: VaultUnclaimed): TokenHolder[] {
@@ -272,6 +274,8 @@ function parseTreasuryUsd(dao: DaoDefinition, results: Map<string, any>): number
 export async function fetchGovernanceSnapshot(
   dao: DaoDefinition,
   atHeight?: number,
+  /** the proposal's start block: a poll opened before the 50 / 50 fork is tallied as it was opened */
+  ruleHeight?: number,
 ): Promise<GovernanceSnapshot> {
   const requests = [
     supplyRequest(dao, atHeight),
@@ -282,7 +286,7 @@ export async function fetchGovernanceSnapshot(
   const hasTreasury = dao.treasuryAddress.length > 0;
   if (hasTreasury) requests.push(reservesRequest(dao, atHeight));
   const results = await espoBatch(dao.espoNetwork, requests, PRICE_IDS);
-  const { supply, holders } = await withVaultPower(dao, atHeight, circulatingOf(dao, results), parseHolders(results.get('holders'), dao));
+  const { supply, holders } = await withVaultPower(dao, atHeight, circulatingOf(dao, results), parseHolders(results.get('holders'), dao), ruleHeight);
   return {
     supply,
     holders,
@@ -406,7 +410,7 @@ export async function fetchProposerShare(
  */
 export async function fetchVerdictSnapshots(
   dao: DaoDefinition,
-  entries: Array<{ proposalId: string; endBlock: number }>,
+  entries: Array<{ proposalId: string; endBlock: number; startBlock?: number }>,
 ): Promise<Map<string, { supply: bigint; holders: TokenHolder[] }>> {
   const snapshots = new Map<string, { supply: bigint; holders: TokenHolder[] }>();
   if (entries.length === 0) return snapshots;
@@ -426,6 +430,7 @@ export async function fetchVerdictSnapshots(
           e.endBlock,
           circulatingOf(dao, results, `supply:${e.proposalId}`, `nc:${e.proposalId}`),
           parseHolders(results.get(`holders:${e.proposalId}`), dao),
+          e.startBlock,
         ),
       );
     }),

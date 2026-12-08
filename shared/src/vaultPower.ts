@@ -533,16 +533,29 @@ export function splitRuleAt(dao: VaultDao, height: number): boolean {
 
 const TOKEN_HOLDERS_LIMIT = 1_000_000;
 
-/**
- * `preview` answers the snapshot whatever the fork height — for DISPLAY before the rule applies
- * (an address's page); a judgement never passes it.
- */
-export async function splitPower(dao: SplitDao, espo: EspoBatch, atHeight?: number, preview = false): Promise<SplitPower | null> {
+export interface SplitOptions {
+  /**
+   * A PROPOSAL IS JUDGED BY THE RULE IN FORCE AT ITS START BLOCK (the operator, 2026 12 07: "it has
+   * to be backwards compatible also to the previous polls that were only slice or vault slice"): a
+   * poll opened before the fork is tallied the way it was opened — SLICE, and unclaimed SLICE —
+   * even when its votes and its end block fall after it. Pass the proposal's start block here and
+   * the rule is decided by IT, whatever height the figures are read at.
+   */
+  ruleHeight?: number;
+  /**
+   * Answer the snapshot whatever the fork height — for DISPLAY before the rule applies (an
+   * address's page); a judgement never passes it.
+   */
+  preview?: boolean;
+}
+
+export async function splitPower(dao: SplitDao, espo: EspoBatch, atHeight?: number, opts: SplitOptions = {}): Promise<SplitPower | null> {
   const vp = dao.vaultPositions;
   const rule = vp?.weight;
   if (!vp || !rule || rule.vaults.length === 0) return null;
-  if (!preview && atHeight !== undefined && atHeight < rule.fromHeight) return null;
-  if (!preview && atHeight === undefined) {
+  const gate = opts.ruleHeight ?? atHeight;
+  if (!opts.preview && gate !== undefined && gate < rule.fromHeight) return null;
+  if (!opts.preview && gate === undefined) {
     // a live read before the fork is judged as before, and costs one height read to find out
     const tip = Number((await espo([req('height', 'get_espo_height', {})])).get('height')?.height);
     if (!Number.isInteger(tip) || tip <= 0) throw new Error('splitPower: no height');

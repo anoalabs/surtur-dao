@@ -214,7 +214,7 @@ router.post('/votes', async (req: Request, res: Response) => {
       return;
     }
 
-    if (!(await voterHoldsToken(dao, vote.address))) {
+    if (!(await voterHoldsToken(dao, vote.address, stored.proposal.startBlock))) {
       res.status(403).json({ ok: false, error: 'voter holds no voting token' });
       return;
     }
@@ -590,7 +590,7 @@ const verdictInFlight = new Set<string>();
  * persisted (immutable past-block data → computed once).
  */
 async function refreshVerdicts(
-  rows: Array<{ proposal: { id: string; daoId: string; endBlock: number }; status: string }>,
+  rows: Array<{ proposal: { id: string; daoId: string; startBlock: number; endBlock: number }; status: string }>,
 ): Promise<void> {
   const open = rows.filter((r) => r.status === 'open');
   if (open.length === 0) return;
@@ -619,6 +619,7 @@ async function refreshVerdicts(
         );
         const verdict = await computeVerdict(
           dao,
+          row.proposal.startBlock,
           row.proposal.endBlock,
           votes,
           actions,

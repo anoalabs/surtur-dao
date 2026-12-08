@@ -154,9 +154,10 @@ export function useVoting(
   const snapshotQuery = useQuery({
     queryKey:
       pin !== undefined
-        ? ['espo', dao?.espoNetwork, 'snapshot', dao?.id, 'pinned', pin]
-        : ['espo', dao?.espoNetwork, 'snapshot', dao?.id, height],
-    queryFn: () => fetchGovernanceSnapshot(dao!, pin),
+        ? ['espo', dao?.espoNetwork, 'snapshot', dao?.id, 'pinned', pin, proposal?.startBlock]
+        : ['espo', dao?.espoNetwork, 'snapshot', dao?.id, height, proposal?.startBlock],
+    // the proposal's start block decides the rule its power is read under (the 50 / 50 fork)
+    queryFn: () => fetchGovernanceSnapshot(dao!, pin, proposal?.startBlock),
     enabled: !!dao && !!proposal && (pin !== undefined || height !== null),
     staleTime: Infinity,
     // Keep showing the previous block's data while the new one loads.
@@ -204,7 +205,7 @@ export function useVoting(
           // Fallback: localStorage store mode, or the orchestrator/nodes
           // are down — the client-side computation (delegation-aware,
           // same shared tally as the nodes).
-          const snapshot = await fetchGovernanceSnapshot(dao, proposal.endBlock);
+          const snapshot = await fetchGovernanceSnapshot(dao, proposal.endBlock, proposal.startBlock);
           const allVotes = await getDaoStore().listVotes(proposal.id);
           const allActions = await getDaoStore().listDelegationActions(dao.id);
           const allDelegators = await getDaoStore().listDelegators(dao.id);

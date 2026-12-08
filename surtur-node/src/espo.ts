@@ -139,7 +139,7 @@ async function shareMeets(
 }
 
 /** A vote is valid from any address holding ANY amount of the voting token — in its wallet, or unclaimed in a vault position — or, under the 50 / 50 rule, any vault weight. */
-export async function voterHoldsToken(dao: OrchestratorDao, address: string): Promise<boolean> {
+export async function voterHoldsToken(dao: OrchestratorDao, address: string, proposalStartBlock: number): Promise<boolean> {
   // an address the DAO keeps out of circulation cannot vote
   if (isNonCirculatingAddress(dao, address)) return false;
   const results = await espoBatch(dao.espoUrl, [
@@ -152,7 +152,8 @@ export async function voterHoldsToken(dao: OrchestratorDao, address: string): Pr
   ]);
   if (votingBalanceOf(dao, results.get('balance')) > 0n) return true;
   if (!dao.vaultPositions) return false;
-  const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r));
+  // the proposal's own rule: one opened before the fork takes no weight-only voter
+  const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), undefined, { ruleHeight: proposalStartBlock });
   if (split) return powerOf(split, address) > 0n;
   const unclaimed = await vaultUnclaimed(dao, (r) => espoBatch(dao.espoUrl, r));
   return (unclaimed.byAddress.get(address) ?? 0n) > 0n;
@@ -180,6 +181,8 @@ export async function delegatorMeetsThreshold(
  */
 export async function computeVerdict(
   dao: OrchestratorDao,
+  /** decides the rule: a proposal opened before the 50 / 50 fork is tallied as it was opened */
+  startBlock: number,
   endBlock: number,
   votes: VoteWire[],
   actions: DelegationActionWire[],
@@ -205,9 +208,9 @@ export async function computeVerdict(
   // immune to later fork entries.
   const pctg = resolveThreshold(dao.votePassThreshold, endBlock);
 
-  // THE 50 / 50 RULE at the end block: each priced address's power is its SLICE plus its vault
-  // weight, the base is the snapshot's total
-  const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), endBlock);
+  // THE 50 / 50 RULE at the end block, for a proposal that STARTED past its fork: each priced
+  // address's power is its SLICE plus its vault weight, the base is the snapshot's total
+  const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), endBlock, { ruleHeight: startBlock });
   if (split) {
     const tally = computeDelegatedTally({
       votes: votes.filter((v) => v.choice === 'for'),
