@@ -14,6 +14,9 @@ import {
   type VoteWire,
 } from '@surtur/shared';
 
+/** a live snapshot serves every vote and threshold check of the next seconds (a block is ten minutes) */
+const LIVE_SNAPSHOT_MS = 15_000;
+
 async function espoBatch(espoUrl: string, requests: any[]): Promise<Map<string, any>> {
   const res = await fetch(espoUrl, {
     method: 'POST',
@@ -83,7 +86,7 @@ async function shareMeets(
     // THE RULE IS THE ONE OF THE BLOCK BEING JUDGED (`atBlock`), also when the figures are read live
     // because that block is not mined yet: a proposal starting past the fork is judged 50 / 50
     // even while the tip is before it, and the site's later pinned re-check agrees
-    const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), height, { ruleHeight: atBlock });
+    const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), height, { ruleHeight: atBlock, liveMs: LIVE_SNAPSHOT_MS });
     if (split) {
       return {
         supply: split.total,
@@ -156,7 +159,7 @@ export async function voterHoldsToken(dao: OrchestratorDao, address: string, pro
   if (votingBalanceOf(dao, results.get('balance')) > 0n) return true;
   if (!dao.vaultPositions) return false;
   // the proposal's own rule: one opened before the fork takes no weight-only voter
-  const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), undefined, { ruleHeight: proposalStartBlock });
+  const split = await splitPower(dao, (r) => espoBatch(dao.espoUrl, r), undefined, { ruleHeight: proposalStartBlock, liveMs: LIVE_SNAPSHOT_MS });
   if (split) return powerOf(split, address) > 0n;
   const unclaimed = await vaultUnclaimed(dao, (r) => espoBatch(dao.espoUrl, r));
   return (unclaimed.byAddress.get(address) ?? 0n) > 0n;
@@ -217,7 +220,7 @@ export async function computeVerdict(
   if (split) {
     // an EMPTY snapshot is espo not having the end block's view yet, never a DAO without holders:
     // a zero base would pass anything (0 >= 0) and the verdict is persisted — refuse, retry later
-    if (split.total <= 0n) throw new Error(`no voting power read at block ${endBlock} — retrying`);
+    if (split.total <= 0n || split.weight <= 0n) throw new Error(`no voting power read at block ${endBlock} — retrying`);
     const tally = computeDelegatedTally({
       votes: votes.filter((v) => v.choice === 'for'),
       balances: new Map(addresses.map((address) => [address, powerOf(split, address)])),

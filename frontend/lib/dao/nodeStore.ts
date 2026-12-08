@@ -35,6 +35,7 @@ import {
   type VoteWire,
   powerOf,
   splitPower,
+  verdictTrusted,
   vaultUnclaimed,
   type EspoBatch,
 } from '@surtur/shared';
@@ -57,6 +58,8 @@ interface NodeProposal {
   proposal: ProposalWireMeta;
   signature?: string;
   status: string;
+  /** the rule the node says it reached its verdict under (shared `verdictTrusted`) */
+  verdictRule?: string;
 }
 
 function wireToProposal(row: NodeProposal): Proposal {
@@ -212,7 +215,16 @@ export class NodeDaoStore implements DaoStore {
   private mergeProposalRows(perNode: NodeProposal[][]): Map<string, NodeProposal> {
     const merged = new Map<string, NodeProposal>();
     for (const rows of perNode) {
-      for (const row of rows) {
+      for (const seen of rows) {
+        // A verdict under the 50 / 50 rule is taken only from a node that says it judged that way:
+        // an older build's "passed" for such a proposal is the OLD rule's. Untrusted, the proposal
+        // reads as open (ended), and the page works its verdict out itself.
+        const dao = this.getDao(seen.proposal.daoId);
+        const untrusted =
+          (seen.status === 'passed' || seen.status === 'rejected') &&
+          dao !== null && dao !== undefined &&
+          !verdictTrusted(dao, seen.proposal.startBlock, seen.verdictRule);
+        const row = untrusted ? { ...seen, status: 'open' } : seen;
         const existing = merged.get(row.proposal.id);
         if (!existing) {
           merged.set(row.proposal.id, row);

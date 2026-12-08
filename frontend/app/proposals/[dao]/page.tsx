@@ -495,7 +495,9 @@ export default function DaoProposalsPage() {
           {/* The base every threshold is a share of: all the voting power there is. */}
           <div className="mt-1 text-sm text-[color:var(--oa-ink-secondary)] inline-flex items-center gap-1.5">
             {t('dao.totalPower')}{' '}
-            {totalPower !== null ? (
+            {delegationHoldersQuery.isError && totalPower === null ? (
+              <span className="text-[color:var(--oa-ink-tertiary)]">—</span>
+            ) : totalPower !== null ? (
               <>
                 <span className="text-[color:var(--oa-ink)] tabular-nums">{formatTokenCompact(totalPower)}</span>
                 <TokenIcon id={dao.votingToken.alkaneId} symbol={dao.votingToken.symbol} size="xs" />

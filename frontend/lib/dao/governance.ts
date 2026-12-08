@@ -362,8 +362,6 @@ export async function fetchProposerShare(
   dao: DaoDefinition,
   address: string,
   memberAddresses: string[] = [],
-  /** the block the share is judged for (a proposal's start): it decides the rule; the tip when omitted */
-  ruleHeight?: number,
 ): Promise<{ supply: bigint; held: bigint }> {
   const results = await espoBatch(dao.espoNetwork, [
     supplyRequest(dao),
@@ -381,7 +379,9 @@ export async function fetchProposerShare(
       params: { address: member },
     })),
   ]);
-  const split = await splitPower(dao, espoFor(dao.espoNetwork), undefined, { ruleHeight });
+  // the rule of the tip: a first look before a start block is chosen (the create page's own check
+  // and the nodes judge under the rule of the proposal's start block)
+  const split = await splitPower(dao, espoFor(dao.espoNetwork));
   if (split) {
     return { supply: split.total, held: [address, ...memberAddresses].reduce((sum, a) => sum + powerOf(split, a), 0n) };
   }

@@ -537,6 +537,25 @@ export interface SplitPower {
 
 const TOKEN_HOLDERS_LIMIT = 1_000_000;
 
+/** The name of the 50 / 50 rule, as a node stores it next to a verdict it reached under it. */
+export const SPLIT_RULE = 'split-weight';
+
+/** The rule a proposal that starts at `startBlock` is judged under: its START block decides. */
+export function verdictRuleFor(dao: VaultDao, startBlock: number): string {
+  const rule = dao.vaultPositions?.weight;
+  return rule && rule.vaults.length > 0 && startBlock >= rule.fromHeight ? SPLIT_RULE : 'token';
+}
+
+/**
+ * Whether a node's verdict may be taken as it is: a proposal judged 50 / 50 needs a verdict the node
+ * SAYS it reached under that rule (`verdictRule`, stored with the verdict). A node on an older
+ * build, or one whose DAO config did not carry the rule yet, judges the old way without knowing —
+ * its verdict has no such mark, also after it is upgraded.
+ */
+export function verdictTrusted(dao: VaultDao, startBlock: number, verdictRule?: string | null): boolean {
+  return verdictRuleFor(dao, startBlock) !== SPLIT_RULE || verdictRule === SPLIT_RULE;
+}
+
 export interface SplitOptions {
   /**
    * A PROPOSAL IS JUDGED BY THE RULE IN FORCE AT ITS START BLOCK (the operator, 2026 12 07: "it has
@@ -551,6 +570,12 @@ export interface SplitOptions {
    * address's page); a judgement never passes it.
    */
   preview?: boolean;
+  /**
+   * How long a LIVE snapshot may be reused (ms; 0 = only while it is being read). A node admitting
+   * votes passes a few seconds; the site passes nothing — its queries are keyed by the tip and kept
+   * for the block, and a reused read from before the block would be stored as the new block's.
+   */
+  liveMs?: number;
 }
 
 export async function splitPower(dao: SplitDao, espo: EspoBatch, atHeight?: number, opts: SplitOptions = {}): Promise<SplitPower | null> {
@@ -566,31 +591,37 @@ export async function splitPower(dao: SplitDao, espo: EspoBatch, atHeight?: numb
     if (tip < rule.fromHeight) return null;
   }
 
-  return splitSnapshot(dao, vp, rule, espo, atHeight);
+  return splitSnapshot(dao, vp, rule, espo, atHeight, opts.liveMs ?? 0);
 }
 
 /**
  * ONE READ PER (DAO, HEIGHT): a snapshot is the whole DAO's — every holder, every position — and a
  * vote, a threshold check and a page all ask for the same one, so it is shared (in flight too). A
- * pinned height never changes and is kept a while; a live read is kept a few seconds (a block is ten
- * minutes). An empty snapshot is never kept: espo's view of the tip's block may not be there yet.
+ * pinned height never changes and is kept a while; a live read is shared while in flight and reused
+ * for `liveMs`. A snapshot with an empty side is never kept: espo's view of the tip's block may not
+ * be there yet. THE SNAPSHOT IS SHARED — a caller never mutates it.
  */
-const SNAPSHOT_LIVE_MS = 15_000;
 const SNAPSHOT_PINNED_MS = 600_000;
 const SNAPSHOT_MAX = 32;
-const snapshots = new Map<string, { until: number; value: Promise<SplitPower> }>();
+const snapshots = new Map<string, { until: number; settled: boolean; value: Promise<SplitPower> }>();
 
-function splitSnapshot(dao: SplitDao, vp: VaultPositions, rule: VotingWeightRule, espo: EspoBatch, atHeight?: number): Promise<SplitPower> {
+function splitSnapshot(dao: SplitDao, vp: VaultPositions, rule: VotingWeightRule, espo: EspoBatch, atHeight: number | undefined, liveMs: number): Promise<SplitPower> {
   const source = (dao as { espoUrl?: string; espoNetwork?: string }).espoUrl ?? (dao as { espoNetwork?: string }).espoNetwork ?? '';
   const key = JSON.stringify([source, dao.votingToken.alkaneId, vp.vaults, vp.tokenFactory, rule.vaults, dao.nonCirculating?.addresses ?? [], atHeight ?? 'live']);
   const now = Date.now();
   const hit = snapshots.get(key);
-  if (hit && hit.until > now) return hit.value;
+  // a live read is reused only by a caller that allows it, and never for longer than IT allows
+  const fresh = hit && (atHeight === undefined ? hit.until - SNAPSHOT_PINNED_MS + liveMs > now : hit.until > now);
+  if (hit && (!hit.settled || fresh)) return hit.value;
   const value = readSplit(dao, vp, rule, espo, atHeight);
-  snapshots.set(key, { until: now + (atHeight === undefined ? SNAPSHOT_LIVE_MS : SNAPSHOT_PINNED_MS), value });
+  const entry = { until: now + SNAPSHOT_PINNED_MS, settled: false, value };
+  snapshots.set(key, entry);
   value.then(
     (snapshot) => {
-      if (snapshot.slice === 0n && snapshots.get(key)?.value === value) snapshots.delete(key);
+      entry.settled = true;
+      // an empty side is espo not having the block's view yet (holders without positions, or
+      // neither): never kept, so the next read asks again
+      if ((snapshot.slice === 0n || snapshot.weight === 0n) && snapshots.get(key)?.value === value) snapshots.delete(key);
     },
     () => {
       if (snapshots.get(key)?.value === value) snapshots.delete(key);

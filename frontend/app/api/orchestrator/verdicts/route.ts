@@ -26,6 +26,7 @@ import {
   thresholdPower,
   type DelegationActionWire,
   type VoteWire,
+  verdictTrusted,
 } from '@surtur/shared';
 import { fetchEspoHeight, fetchVerdictSnapshots } from '@/lib/dao/governance';
 
@@ -58,8 +59,8 @@ interface ProposalRowMeta {
   /** decides the rule the proposal is tallied under (the 50 / 50 fork) */
   startBlock?: number;
   status: string;
-  /** the judging rules the node that answered says it knows (its /health `rules`) */
-  nodeRules: string[];
+  /** the rule the node says it reached its verdict under (stored with it) */
+  verdictRule?: string;
 }
 
 /** Metadata rows for a DAO from the first whitelisted node that answers. */
@@ -72,13 +73,8 @@ async function fetchNodeRows(daoId: string): Promise<ProposalRowMeta[] | null> {
       });
       const json = await res.json().catch(() => null);
       if (json?.ok && Array.isArray(json.proposals)) {
-        // what this node's build can judge: an older one has no `rules` and judges the old way
-        const health = await fetch(`${base}/health`, { signal: AbortSignal.timeout(NODE_TIMEOUT_MS), cache: 'no-store' })
-          .then((r) => r.json())
-          .catch(() => null);
-        const nodeRules: string[] = Array.isArray(health?.rules) ? health.rules.map(String) : [];
         return json.proposals.map((row: any) => ({
-          nodeRules,
+          verdictRule: typeof row.verdictRule === 'string' ? row.verdictRule : undefined,
           id: String(row.proposal?.id ?? ''),
           endBlock: typeof row.proposal?.endBlock === 'number' ? row.proposal.endBlock : undefined,
           startBlock: typeof row.proposal?.startBlock === 'number' ? row.proposal.startBlock : undefined,
@@ -167,10 +163,8 @@ async function fetchNodeVotes(proposalId: string): Promise<VoteWire[]> {
 /** Cold-computes and caches verdicts for every ended-but-unresolved row. */
 async function sweepDao(dao: DaoDefinition, rows: ProposalRowMeta[]): Promise<void> {
   // A proposal that started past the 50 / 50 fork is judged under that rule, and a node on an older
-  // build judges it the old way without saying so: its verdict is adopted only if it names the rule.
-  const splitFrom = dao.vaultPositions?.weight?.fromHeight;
-  const adoptable = (row: ProposalRowMeta) =>
-    splitFrom === undefined || row.startBlock === undefined || row.startBlock < splitFrom || row.nodeRules.includes('split-weight');
+  // build judges it the old way without saying so: a verdict is adopted only if it carries the rule.
+  const adoptable = (row: ProposalRowMeta) => row.startBlock === undefined || verdictTrusted(dao, row.startBlock, row.verdictRule);
 
   // Adopt node-computed terminal statuses first — free and identical.
   for (const row of rows) {

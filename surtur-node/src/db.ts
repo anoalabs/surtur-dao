@@ -80,6 +80,9 @@ export async function migrate(): Promise<void> {
   // Additive migrations (sqlite has no ADD COLUMN IF NOT EXISTS):
   // creation icon + the latest owner metadata update (nonce-versioned).
   for (const ddl of [
+    // the judging rule a verdict was reached under (shared `verdictRuleFor`): the site takes a
+    // 50 / 50 verdict only from a row that says so
+    'ALTER TABLE proposals ADD COLUMN verdict_rule TEXT',
     'ALTER TABLE delegators ADD COLUMN icon TEXT',
     'ALTER TABLE delegators ADD COLUMN upd_name TEXT',
     'ALTER TABLE delegators ADD COLUMN upd_name_zh TEXT',
@@ -129,12 +132,14 @@ interface ProposalRow {
   created_at: string;
   signature: string;
   status: string;
+  verdict_rule?: string | null;
 }
 
 function rowToProposal(row: ProposalRow): {
   proposal: ProposalWire;
   signature: string;
   status: string;
+  verdictRule?: string;
 } {
   return {
     proposal: {
@@ -152,6 +157,7 @@ function rowToProposal(row: ProposalRow): {
     },
     signature: row.signature,
     status: row.status,
+    verdictRule: row.verdict_rule ?? undefined,
   };
 }
 
@@ -193,8 +199,8 @@ export async function insertProposal(p: ProposalWire, signature: string): Promis
   );
 }
 
-export async function setProposalStatus(id: string, status: string): Promise<void> {
-  db.prepare('UPDATE proposals SET status = ? WHERE id = ?').run(status, id);
+export async function setProposalStatus(id: string, status: string, verdictRule?: string): Promise<void> {
+  db.prepare('UPDATE proposals SET status = ?, verdict_rule = COALESCE(?, verdict_rule) WHERE id = ?').run(status, verdictRule ?? null, id);
 }
 
 // ---- votes ------------------------------------------------------------

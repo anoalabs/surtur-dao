@@ -33,6 +33,8 @@ import {
   type ProposalBundle,
   type ResolutionWire,
   type VoteWire,
+  SPLIT_RULE,
+  verdictRuleFor,
 } from '@surtur/shared';
 import * as db from './db';
 import {
@@ -46,13 +48,10 @@ import { relayToPeers } from './relay';
 
 export const router = Router();
 
-/** 'split-weight' = the 50 / 50 rule (shared `splitPower`). */
-const POWER_RULES = ['split-weight'];
-
 router.get('/health', (_req, res) => {
-  // `rules`: the judging rules this build knows — the orchestrator adopts a verdict under a rule
-  // only from a node that names it (an older build keeps judging the old way, silently)
-  res.json({ ok: true, service: 'surtur-node', rules: POWER_RULES });
+  // `rules`: the judging rules this build knows (for an operator checking a node before the fork;
+  // each verdict carries the rule it was reached under, which is what the site goes by)
+  res.json({ ok: true, service: 'surtur-node', rules: [SPLIT_RULE] });
 });
 
 /**
@@ -74,9 +73,9 @@ router.get('/proposals', async (req: Request, res: Response) => {
     // METADATA ONLY: the list drops body/bodyZh (potentially megabytes of
     // base64 images) and the signature — the full bundle, verifiable
     // end-to-end, is served by GET /proposals/:id.
-    const proposals = rows.map(({ proposal, status }) => {
+    const proposals = rows.map(({ proposal, status, verdictRule }) => {
       const { body: _body, bodyZh: _bodyZh, ...meta } = proposal;
-      return { proposal: meta, status };
+      return { proposal: meta, status, verdictRule };
     });
     res.json({ ok: true, proposals });
   } catch (e) {
@@ -595,7 +594,7 @@ const verdictInFlight = new Set<string>();
  * persisted (immutable past-block data → computed once).
  */
 async function refreshVerdicts(
-  rows: Array<{ proposal: { id: string; daoId: string; startBlock: number; endBlock: number }; status: string }>,
+  rows: Array<{ proposal: { id: string; daoId: string; startBlock: number; endBlock: number }; status: string; verdictRule?: string }>,
 ): Promise<void> {
   const open = rows.filter((r) => r.status === 'open');
   if (open.length === 0) return;
@@ -630,8 +629,11 @@ async function refreshVerdicts(
           actions,
           delegatorsBySigner,
         );
-        await db.setProposalStatus(row.proposal.id, verdict);
+        // stored with the rule it was reached under, as THIS node's config has it
+        const verdictRule = verdictRuleFor(dao, row.proposal.startBlock);
+        await db.setProposalStatus(row.proposal.id, verdict, verdictRule);
         row.status = verdict;
+        row.verdictRule = verdictRule;
       } catch (e) {
         console.warn(`[verdict] ${row.proposal.id}: ${(e as Error).message}`);
       } finally {
